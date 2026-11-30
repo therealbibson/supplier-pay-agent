@@ -40,10 +40,12 @@ export const COINS: CoinDef[] = [
 ];
 
 /**
- * The stablecoins that can be sent. CELO is deliberately excluded:
- * Textile has no CELO corridor on Celo mainnet (its preview answers
- * `corridor_unavailable` for CELO pairs), so there is no quote — and
- * no native-token approval path — to sell it through.
+ * The stablecoins that can be sent through a Textile quote. CELO is
+ * deliberately excluded: it has no corridor on Celo mainnet (its
+ * preview answers `corridor_unavailable`), so there is no quote — and
+ * no approval path — to sell it through. CELO can still be sent
+ * directly, same coin both sides: PayFlow offers it from COINS
+ * instead, and Swap never offers it.
  */
 export const SENDABLE_COINS: CoinDef[] = COINS.filter((c) => c.key !== "CELO");
 
@@ -106,8 +108,9 @@ export interface CoinPickerProps {
   /** Whether the sheet is open. */
   open: boolean;
   onClose: () => void;
-  /** Coins to offer — the caller filters (e.g. send list excludes CELO,
-      receive list excludes the selected send coin). */
+  /** Coins to offer — the caller filters (e.g. the swap lists use the
+      stablecoins only, Send's receive list is per-coin, and Send's
+      send list is all coins including CELO). */
   coins: CoinDef[];
   selectedKey: CoinKey;
   onSelect: (key: CoinKey) => void;

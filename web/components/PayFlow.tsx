@@ -22,6 +22,7 @@ import {
 import {
   CoinIcon,
   CoinPicker,
+  COINS,
   SENDABLE_COINS,
   type CoinDef,
   type CoinKey,
@@ -31,6 +32,7 @@ import {
   executeSwap,
   getTaggedWalletClient,
   paySupplier,
+  sendCelo,
   tokenBalance,
   tokenDecimals,
   verifyAttribution,
@@ -94,7 +96,12 @@ function TxLink({ hash, label }: { hash: Hex; label: string }) {
  * Picking the SAME coin on both sides is a direct transfer instead:
  * no Textile quote, no swap, the coin goes straight to the address.
  */
-type FlowCurrency = keyof typeof TOKENS;
+type FlowCurrency = CoinKey;
+
+// Native CELO sends pay gas in CELO itself, so MAX (and the send
+// button) must leave a little behind. 0.01 CELO is far more than a
+// simple transfer costs (~0.00002 CELO at typical gas prices).
+const CELO_GAS_RESERVE = 10n ** 16n;
 
 /** Persisted send-currency choice (display preference only). */
 const SEND_CURRENCY_KEY = "paybridge.sendCurrency";
@@ -221,17 +228,21 @@ export function PayFlow({
     SENDABLE_COINS.find((c) => c.key === sellCurrency) ?? SENDABLE_COINS[0];
   const receiveCoin: CoinDef =
     SENDABLE_COINS.find((c) => c.key === currency) ?? SENDABLE_COINS[1];
-  // The receive list: the send coin itself is offered too — picking
-  // it means a direct transfer of that coin (no swap, no Textile
-  // quote). Otherwise a USD₮ send can reach any local coin, and a
-  // local send can only reach USD₮ (swapping between different local
-  // coins has no corridor on Textile).
-  const receiveCoins = SENDABLE_COINS.filter(
-    (c) =>
-      c.key === sellCurrency ||
-      sellCurrency === "USD_T" ||
-      c.key === "USD_T",
-  );
+  // The receive list. CELO has no Textile corridor, so a CELO send can
+  // only reach CELO itself (direct transfer). Otherwise the send coin
+  // itself is offered too — picking it means a direct transfer of that
+  // coin (no swap, no Textile quote). A USD₮ send can reach any local
+  // coin, and a local send can only reach USD₮ (swapping between
+  // different local coins has no corridor on Textile).
+  const receiveCoins =
+    sellCurrency === "CELO"
+      ? COINS.filter((c) => c.key === "CELO")
+      : SENDABLE_COINS.filter(
+          (c) =>
+            c.key === sellCurrency ||
+            sellCurrency === "USD_T" ||
+            c.key === "USD_T",
+        );
   // 6 is only a display fallback before the on-chain read lands; the
   // preview never quotes until the real decimals are known (see below).
   const sellDecimals = allDecimals[sellCurrency] ?? 6;
@@ -263,13 +274,22 @@ export function PayFlow({
     amountNum >= 1;
   // A direct transfer costs exactly the amount (gas is CELO, not the
   // token), so it only needs to fit the balance — no fee on top.
+  // Except CELO itself: it pays its own gas, so the amount must leave
+  // the reserve behind, or the transfer can't be broadcast at all.
   const directExceedsBalance =
     directMode &&
     sellBalance !== null &&
     directAmountValid &&
     (() => {
       try {
-        return parseUnits(amountTrimmed, sellDecimals) > sellBalance;
+        const raw = parseUnits(amountTrimmed, sellDecimals);
+        const limit =
+          sellCurrency === "CELO"
+            ? sellBalance > CELO_GAS_RESERVE
+              ? sellBalance - CELO_GAS_RESERVE
+              : 0n
+            : sellBalance;
+        return raw > limit;
       } catch {
         return false;
       }
@@ -297,16 +317,15 @@ export function PayFlow({
   useEffect(() => {
     try {
       const c = window.localStorage.getItem(SEND_CURRENCY_KEY);
-      if (
-        c &&
-        (Object.keys(TOKENS) as FlowCurrency[]).includes(c as FlowCurrency)
-      ) {
+      if (c && COINS.map((x) => x.key).includes(c as CoinKey)) {
         setSellCurrency(c as FlowCurrency);
-        // The persisted send coin may be a local one while the receive
+        // CELO can only be sent as itself — receive follows it. The
+        // persisted send coin may be a local one while the receive
         // default is cNGN. Same coin is a valid direct send, so it
         // stays; but a DIFFERENT local pair has no corridor, so only
         // then does receive reset to USD₮.
-        if (c !== "USD_T" && c !== "cNGN") setCurrency("USD_T");
+        if (c === "CELO") setCurrency("CELO");
+        else if (c !== "USD_T" && c !== "cNGN") setCurrency("USD_T");
       }
       const rawMin = window.localStorage.getItem(MIN_SELL_KEY);
       if (rawMin) {
@@ -347,7 +366,7 @@ export function PayFlow({
     const runId = ++tokenDetailsRunRef.current;
     setTokenDetailsState("loading");
     try {
-      const keys = SENDABLE_COINS.map((c) => c.key as FlowCurrency);
+      const keys = SENDABLE_COINS.map((c) => c.key as keyof typeof TOKENS);
       const [decList, balList, celoBal] = await Promise.all([
         Promise.all(
           keys.map((k) =>
@@ -368,6 +387,11 @@ export function PayFlow({
         if (decList[i] !== null) d[k] = decList[i] as number;
         b[k] = balList[i];
       });
+      // CELO is native, not an ERC-20: 18 decimals, and its balance is
+      // the native balance read above. Adding it here keeps the
+      // balance/decimals lookups below working for CELO sends too.
+      d["CELO"] = 18;
+      b["CELO"] = celoBal;
       setAllDecimals(d);
       setAllBalances(b);
       setCeloBalance(celoBal);
@@ -457,6 +481,18 @@ export function PayFlow({
       if (stage === "preview") setStage("form");
       return;
     }
+    // A CELO send with a different receive coin has no corridor and
+    // must never reach Textile — self-heal to a CELO direct send.
+    // (The pickers and the sell-side guard above should prevent this;
+    // this is the backstop.)
+    if (sellCurrency === "CELO") {
+      setCurrency("CELO");
+      return;
+    }
+    // From here the sell side is a stablecoin (a CELO sell returned
+    // above), so only the buy side still needs the guard before the
+    // Textile calls below use its ERC-20 address.
+    if (currency === "CELO") return;
     // Decimals are read on-chain and arrive just after connecting; don't
     // quote until both are known, or an amount would be parsed with the
     // wrong scale (IDRX is 2 decimals, wFIAT tokens are 18). The form
@@ -594,11 +630,17 @@ export function PayFlow({
     fromMaxRef.current = true;
     maxAdjustCountRef.current = 0;
     // Same coin: a direct transfer costs exactly the amount (gas is
-    // CELO, not the token), so MAX can fill the whole balance — no fee
-    // or buffer to hold back.
+    // CELO, not the token), so MAX can fill the whole balance — except
+    // CELO itself, which pays its own gas, so MAX leaves the reserve
+    // behind.
     if (sellCurrency === currency) {
+      let value = sellBalance;
+      if (sellCurrency === "CELO") {
+        value =
+          value > CELO_GAS_RESERVE ? value - CELO_GAS_RESERVE : 0n;
+      }
       const text = truncateDecimalAmount(
-        formatUnits(sellBalance, sellDecimals),
+        formatUnits(value, sellDecimals),
       ).replace(/,/g, "");
       setPreview(null);
       setError(null);
@@ -635,12 +677,15 @@ export function PayFlow({
     } catch {
       // Ignore storage failures.
     }
-    // Same coin on both sides is now a valid direct send, so it must
-    // not be forced away. But a local send can only reach USD₮ or
-    // itself — if the new send is a local coin and the receive side is
-    // a DIFFERENT local coin, that pair has no corridor, so receive
-    // resets to USD₮; a USD₮ send leaves receive alone.
-    if (c !== "USD_T" && currency !== "USD_T" && currency !== c) {
+    // CELO can only be sent as itself — receiving anything else has no
+    // corridor, so receive follows it. A stablecoin send resets a CELO
+    // receive side back to the usual default; the local→different-local
+    // rule below still applies.
+    if (c === "CELO") {
+      setCurrency("CELO");
+    } else if (currency === "CELO") {
+      setCurrency(c === "USD_T" ? "cNGN" : "USD_T");
+    } else if (c !== "USD_T" && currency !== "USD_T" && currency !== c) {
       setCurrency("USD_T");
     }
     setSellPickerOpen(false);
@@ -653,6 +698,9 @@ export function PayFlow({
 
   async function getFirmQuote() {
     if (!address) return;
+    // CELO has no Textile corridor — a firm quote for it can never
+    // exist (direct sends don't ask for one). Backstop only.
+    if (sellCurrency === "CELO" || currency === "CELO") return;
     // Auto-generate an invoice reference if the user left it blank.
     if (!invoice.trim()) setInvoice(`INV-${Date.now()}`);
     setError(null);
@@ -753,6 +801,9 @@ export function PayFlow({
 
   async function runPayout(buyAmountRaw: string) {
     if (!publicClient || !walletClient || !firm) return;
+    // The payout is always a stablecoin bought on Textile; CELO can
+    // never be the buy side. Backstop only.
+    if (currency === "CELO") return;
     setExecStep("paying");
     const tagged = getTaggedWalletClient(walletClient);
     const payoutHash = await paySupplier(
@@ -815,14 +866,25 @@ export function PayFlow({
     try {
       const tagged = getTaggedWalletClient(walletClient);
       const sendAmount = parseUnits(amountTrimmed, sellDecimals);
-      const hash = await paySupplier(
-        publicClient,
-        tagged,
-        TOKENS[sellCurrency],
-        supplierTrimmed as Address,
-        sendAmount,
-        address,
-      );
+      // CELO is native: a plain transfer, not an ERC-20 transfer.
+      // Every other coin goes through the token transfer.
+      const hash =
+        sellCurrency === "CELO"
+          ? await sendCelo(
+              publicClient,
+              tagged,
+              supplierTrimmed as Address,
+              sendAmount,
+              address,
+            )
+          : await paySupplier(
+              publicClient,
+              tagged,
+              TOKENS[sellCurrency],
+              supplierTrimmed as Address,
+              sendAmount,
+              address,
+            );
       setDirectTx(hash);
       const codes = await verifyAttribution(publicClient, hash);
       setAttributionOk(!!codes && codes.includes(ATTRIBUTION_TAG));
@@ -842,6 +904,9 @@ export function PayFlow({
 
   async function execute() {
     if (!firm?.quote || !firm.transactions || !address || !walletClient || !publicClient) return;
+    // The swap flow is stablecoins only — CELO is direct-only.
+    // Backstop only: the confirm panel never shows for CELO.
+    if (sellCurrency === "CELO" || currency === "CELO") return;
     setError(null);
     setFillPending(false);
     setBusy(true);
@@ -1226,12 +1291,19 @@ export function PayFlow({
                 <path d="m6 9 6 6 6-6" />
               </svg>
             </button>
-            {sellCurrency !== "USD_T" && (
+            {sellCurrency === "CELO" ? (
               <p className="mt-1 text-xs text-slate-500">
-                Sending {sellCoin.symbol} can only reach USD₮ or itself —
-                swapping between different local currencies isn&apos;t
-                supported.
+                CELO can only be sent as CELO — there&apos;s no swap for
+                it, so the recipient gets CELO.
               </p>
+            ) : (
+              sellCurrency !== "USD_T" && (
+                <p className="mt-1 text-xs text-slate-500">
+                  Sending {sellCoin.symbol} can only reach USD₮ or itself —
+                  swapping between different local currencies isn&apos;t
+                  supported.
+                </p>
+              )
             )}
             {celoBalance !== null && celoBalance === 0n && (
               <p className="mt-1 text-xs text-amber-700">
@@ -1255,7 +1327,9 @@ export function PayFlow({
               </p>
               {directExceedsBalance && (
                 <p className="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-medium text-amber-800">
-                  That amount is more than your balance — lower it slightly.
+                  {sellCurrency === "CELO"
+                    ? "That amount leaves no CELO for gas — lower it slightly."
+                    : "That amount is more than your balance — lower it slightly."}
                 </p>
               )}
               <button
@@ -1323,7 +1397,7 @@ export function PayFlow({
           <CoinPicker
             open={sellPickerOpen}
             onClose={() => setSellPickerOpen(false)}
-            coins={SENDABLE_COINS}
+            coins={COINS}
             selectedKey={sellCurrency}
             onSelect={(c) => selectSellCurrency(c as FlowCurrency)}
             balances={allBalances}

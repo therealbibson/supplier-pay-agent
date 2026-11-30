@@ -125,6 +125,29 @@ export async function paySupplier(
   return hash;
 }
 
+/**
+ * Send native CELO straight to an address — the direct-send path for
+ * CELO, which has no Textile corridor and so can never be swapped.
+ * Goes through the tagged client, so the attribution tag rides on the
+ * transfer like every other PayBridge transaction.
+ */
+export async function sendCelo(
+  publicClient: PublicClient,
+  wallet: TaggedWalletClient,
+  to: Address,
+  amount: bigint,
+  account: Address,
+): Promise<Hex> {
+  const hash = await wallet.sendTransaction({
+    account,
+    chain: CHAIN,
+    to,
+    value: amount,
+  });
+  await publicClient.waitForTransactionReceipt({ hash });
+  return hash;
+}
+
 export async function tokenDecimals(
   publicClient: PublicClient,
   token: Address,
