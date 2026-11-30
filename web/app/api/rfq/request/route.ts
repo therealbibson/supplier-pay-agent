@@ -31,8 +31,29 @@ export async function POST(req: Request) {
       }
     }
     if (!res.ok) {
+      // Forward Textile's real error (code/message/reason) instead of only
+      // the HTTP status — a bare "Textile quote failed: 400" hides whether
+      // it was insufficient_funds, an invalid proof, or something else,
+      // and the UI can only show what this route returns.
+      const textileError = (
+        json as {
+          error?: {
+            code?: string;
+            message?: string;
+            details?: { reason?: string };
+          };
+        }
+      ).error;
+      const detail =
+        textileError?.message ??
+        textileError?.code ??
+        `Textile quote failed: ${res.status}`;
       return NextResponse.json(
-        { error: `Textile quote failed: ${res.status}` },
+        {
+          error: detail,
+          reason: textileError?.details?.reason,
+          status: res.status,
+        },
         { status: res.status === 429 ? 429 : 502 },
       );
     }
