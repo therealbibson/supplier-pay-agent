@@ -347,11 +347,12 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
           </p>
         )}
 
-        {/* Send / Receive — inside the card, like MiniPay's Add cash /
+        {/* Send / Receive / Swap — inside the card, like MiniPay's Add cash /
             Withdraw pills: white outline, translucent fill, white
             circle with a green arrow. Receive (money in) first,
-            Send (money out) second, as in MiniPay. */}
-        <div className="mt-5 grid grid-cols-2 gap-3">
+            Send (money out) second, as in MiniPay, then Swap — its own
+            screen, for swapping your own coins (no supplier). */}
+        <div className="mt-5 grid grid-cols-3 gap-3">
           <button
             type="button"
             onClick={onReceive}
@@ -396,6 +397,30 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
               </svg>
             </span>
             Send
+          </Link>
+          <Link
+            href="/swap"
+            className="flex items-center justify-center gap-2 rounded-full border border-white/60 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20"
+          >
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-[#06955e]">
+              <svg
+                width={14}
+                height={14}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={3}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M7 4v13" />
+                <path d="m4 14 3 3 3-3" />
+                <path d="M17 20V7" />
+                <path d="m14 10 3-3 3 3" />
+              </svg>
+            </span>
+            Swap
           </Link>
         </div>
 
