@@ -534,15 +534,16 @@ export function PayFlow({
         );
       }
       // Fee guard: never proceed on a quote the wallet can't cover.
-      // Textile settles amount + fee against the balance, so the guard
-      // checks the total, not just takerPays.
-      if (
-        sellBalance !== null &&
-        BigInt(rfq.quote.takerPays) + BigInt(rfq.quote.feeAmount) >
-          sellBalance
-      ) {
+      // The firm quote's takerPays is the total debit (amount + fee) —
+      // it is also the amount the approval step pulls — so the guard
+      // checks takerPays alone. Adding the fee on top of it would
+      // double-count the fee and block quotes the wallet can cover.
+      // (The preview's takerPays is just the sell amount, so the
+      // preview guard and the MAX auto-adjust do add the fee there.)
+      const totalDebit = BigInt(rfq.quote.takerPays);
+      if (sellBalance !== null && totalDebit > sellBalance) {
         throw new Error(
-          "That amount plus the fee is more than your balance — lower the amount slightly.",
+          `That amount plus the fee is more than your balance — the quote needs ${formatUnits(totalDebit, sellDecimals)} ${sellCurrency} but your wallet holds ${formatUnits(sellBalance, sellDecimals)} ${sellCurrency}. Lower the amount slightly.`,
         );
       }
       setFirm(rfq);
