@@ -41,11 +41,11 @@ export const COINS: CoinDef[] = [
 
 /**
  * The stablecoins that can be sent through a Textile quote. CELO is
- * deliberately excluded: it has no corridor on Celo mainnet (its
- * preview answers `corridor_unavailable`), so there is no quote — and
- * no approval path — to sell it through. CELO can still be sent
- * directly, same coin both sides: PayFlow offers it from COINS
- * instead, and Swap never offers it.
+ * deliberately excluded: there is no approval path to sell the native
+ * asset through a quote. It can still be bought — the CELO↔USD₮
+ * corridor is live, so Swap offers it as a receive coin when selling
+ * USD₮ — and it can be sent directly, same coin both sides: PayFlow
+ * offers it from COINS instead.
  */
 export const SENDABLE_COINS: CoinDef[] = COINS.filter((c) => c.key !== "CELO");
 

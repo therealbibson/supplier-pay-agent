@@ -18,6 +18,15 @@ export const TOKENS = {
   wCOP: "0x8a1D45e102e886510e891d2Ec656a708991e2D76",
 } as const satisfies Record<string, Address>;
 
+/**
+ * CELO through its ERC-20 interface (the chain's native asset, 18
+ * decimals). Not in TOKENS — it is native, not an ERC-20 the app
+ * holds — but Textile's CELO↔USD₮ corridor prices against this
+ * address, so buying CELO quotes with it as the buy token.
+ */
+export const CELO_TOKEN =
+  "0x471EcE3750Da237f93B8E339c536989b8978a438" as Address;
+
 /** Textile LimitOrderReactor on Celo mainnet. */
 export const TEXTILE_REACTOR =
   "0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3" as Address;

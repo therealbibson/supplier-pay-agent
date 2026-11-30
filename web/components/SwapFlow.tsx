@@ -15,6 +15,7 @@ import {
 import { injected } from "wagmi/connectors";
 import {
   ATTRIBUTION_TAG,
+  CELO_TOKEN,
   CELOSCAN,
   CHAIN,
   TOKENS,
@@ -85,9 +86,9 @@ function TxLink({ hash, label }: { hash: Hex; label: string }) {
 
 /**
  * Any of the 7 stablecoins can be the pay currency and any (except the
- * pay one) can be the receive currency. CELO is not in this set:
- * Textile has no CELO corridor on Celo mainnet (its preview answers
- * `corridor_unavailable`), so it cannot be sold through a quote.
+ * pay one) can be the receive currency. CELO can also be received when
+ * selling USD₮ — the CELO↔USD₮ corridor is live on Textile — but it
+ * can never be the pay coin (no approval path for native CELO).
  * USD₮ is a valid receive currency when the send is a local coin —
  * cNGN→USD₮ quotes, but local→local pairs have no corridor at all.
  */
@@ -237,15 +238,30 @@ export function SwapFlow({
   // USD₮ — offering the other locals only leads to a dead-end "no
   // quote" error. A USD₮ send can reach any local coin. The list also
   // always excludes the send coin itself.
-  const receiveCoins = SENDABLE_COINS.filter(
+  // CELO can be bought when selling USD₮ — the CELO↔USD₮ corridor is
+  // live — but it can never be the pay coin (no approval path for
+  // native CELO), and no local coin reaches it.
+  const celoCoin = COINS.find((c) => c.key === "CELO");
+  const receiveCoins = (sellCurrency === "USD_T" && celoCoin
+    ? [...SENDABLE_COINS, celoCoin]
+    : SENDABLE_COINS
+  ).filter(
     (c) =>
       c.key !== sellCurrency &&
       (sellCurrency === "USD_T" || c.key === "USD_T"),
   );
+  // CELO can be the receive coin (buy) when selling USD₮. It is not a
+  // TOKENS key — it is the native asset, bought through its ERC-20
+  // interface address — so the check goes through CoinKey, and the
+  // buy token resolves to CELO_TOKEN instead of TOKENS[currency].
+  const isCeloReceive = (currency as CoinKey) === "CELO";
+  const buyTokenAddress = isCeloReceive ? CELO_TOKEN : TOKENS[currency];
   // 6 is only a display fallback before the on-chain read lands; the
   // preview never quotes until the real decimals are known (see below).
   const sellDecimals = allDecimals[sellCurrency] ?? 6;
-  const buyDecimals = allDecimals[currency] ?? 6;
+  // CELO is 18 decimals and is not in the on-chain decimals map, so it
+  // is known outright.
+  const buyDecimals = isCeloReceive ? 18 : (allDecimals[currency] ?? 6);
   const sellBalance = allBalances[sellCurrency] ?? null;
 
   // Hints for the silent stalls: the live estimate shows nothing at all
@@ -262,7 +278,7 @@ export function SwapFlow({
   const decimalsMissing =
     ready &&
     (allDecimals[sellCurrency] === undefined ||
-      allDecimals[currency] === undefined);
+      (!isCeloReceive && allDecimals[currency] === undefined));
   const inputsEntered = amountTrimmed !== "";
   const tokenDetailsLoading =
     decimalsMissing && inputsEntered && tokenDetailsState !== "done";
@@ -297,7 +313,8 @@ export function SwapFlow({
           typeof parsed.atomic === "string" &&
           /^\d+$/.test(parsed.atomic) &&
           (Object.keys(TOKENS) as string[]).includes(parsed.sell ?? "") &&
-          (Object.keys(TOKENS) as string[]).includes(parsed.buy ?? "")
+          ((Object.keys(TOKENS) as string[]).includes(parsed.buy ?? "") ||
+            parsed.buy === "CELO")
         ) {
           setKnownMinSell({
             sell: parsed.sell as FlowCurrency,
@@ -451,7 +468,7 @@ export function SwapFlow({
     // silently.
     if (
       allDecimals[sellCurrency] === undefined ||
-      allDecimals[currency] === undefined
+      (!isCeloReceive && allDecimals[currency] === undefined)
     ) {
       setPreview(null);
       setPreviewLoading(false);
@@ -468,7 +485,7 @@ export function SwapFlow({
           const p = await previewQuote({
             chainId: CHAIN.id,
             sellToken: TOKENS[sellCurrency],
-            buyToken: TOKENS[currency],
+            buyToken: buyTokenAddress,
             sellAmount: sellAmount.toString(),
           });
           if (previewReqRef.current !== reqId) return; // stale response
@@ -652,7 +669,7 @@ export function SwapFlow({
       const base = {
         chainId: CHAIN.id,
         sellToken: TOKENS[sellCurrency],
-        buyToken: TOKENS[currency],
+        buyToken: buyTokenAddress,
         sellAmount: sellAmount.toString(),
         taker: address,
       };
@@ -1108,9 +1125,9 @@ export function SwapFlow({
             <button
               type="button"
               onClick={swapCurrencies}
-              disabled={!ready || busy}
+              disabled={!ready || busy || isCeloReceive}
               aria-label={`Swap currencies: pay ${receiveCoin.symbol} and receive ${sellCoin.symbol}`}
-              title="Swap currencies"
+              title={isCeloReceive ? "CELO can't be sold through a quote" : "Swap currencies"}
               className="rounded-full border border-slate-300 bg-white p-2.5 text-green-700 shadow-sm transition hover:bg-green-50 disabled:opacity-40"
             >
               <svg
@@ -1252,8 +1269,8 @@ export function SwapFlow({
             coins={receiveCoins}
             selectedKey={currency}
             onSelect={(c) => selectReceiveCurrency(c as FlowCurrency)}
-            balances={allBalances}
-            decimals={allDecimals}
+            balances={{ ...allBalances, CELO: celoBalance }}
+            decimals={{ ...allDecimals, CELO: 18 }}
             title="Receive currency"
           />
 
