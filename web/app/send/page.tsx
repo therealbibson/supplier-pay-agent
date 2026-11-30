@@ -1,37 +1,34 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConnectWallet } from "@/components/ConnectWallet";
+import { BottomNav } from "@/components/BottomNav";
 import { PayFlow } from "@/components/PayFlow";
 
 /**
  * Send is its own screen, MiniPay-style: a back arrow to the wallet and a
- * "Send payment" title. This is a flow screen, so the bottom tab bar is
- * not shown here. One fixed screen, no page scroll — the form area is
+ * "Send payment" title. The bottom tabs are shown here too, like every
+ * screen. One fixed screen, no page scroll — the form area is
  * the flexible region and scrolls inside itself only if the confirm
  * panel makes it taller than the viewport.
  *
- * Motion: the whole screen slides up from the bottom of the viewport on
- * entry (~300ms, ease-out). Going back — the back arrow or the done
- * panel's "Back to wallet" — slides it back down before leaving.
+ * Motion: the screen slides up from the bottom of the viewport on
+ * entry (~300ms, ease-out). There is deliberately no slide-down exit
+ * animation: the exit was driven by component state, and the router
+ * cache kept that state, so reopening Send could restore the screen
+ * slid down below the viewport — blank, with the form only reachable
+ * by scrolling. Leaving is instant instead, and the screen always
+ * shows.
  */
 export default function SendPage() {
   const router = useRouter();
-  const [exiting, setExiting] = useState(false);
 
   function goBack() {
-    if (exiting) return;
-    setExiting(true);
-    window.setTimeout(() => router.push("/"), 300);
+    router.push("/");
   }
 
   return (
-    <div
-      className={`flex h-dvh flex-col overflow-hidden bg-white text-slate-800 ${
-        exiting ? "animate-slide-down" : "animate-slide-up"
-      }`}
-    >
+    <div className="flex h-dvh flex-col overflow-hidden bg-white text-slate-800 animate-slide-up">
       <main className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col px-4 pt-4">
         {/* Title can shrink and truncate so the row always fits at 360px:
             back arrow and Connect button stay intact, nothing is cut off
@@ -70,6 +67,8 @@ export default function SendPage() {
           <PayFlow onBackToWallet={goBack} />
         </div>
       </main>
+
+      <BottomNav />
     </div>
   );
 }

@@ -1,39 +1,34 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConnectWallet } from "@/components/ConnectWallet";
+import { BottomNav } from "@/components/BottomNav";
 import { SwapFlow } from "@/components/SwapFlow";
 
 /**
  * Swap is its own screen, different from Send: a card-based swap UI
  * (You pay / You receive) with no supplier and no invoice — you swap
  * your own coins and the bought coins land in your own wallet. Same
- * shell as /send: back arrow to the wallet, "Swap" title, no bottom
- * tab bar here. One fixed screen, no page scroll — the form area is
- * the flexible region and scrolls inside itself only if the confirm
- * panel makes it taller than the viewport.
+ * shell as /send: back arrow to the wallet, "Swap" title, bottom tabs
+ * shown like every screen. One fixed screen, no page scroll — the form
+ * area is the flexible region and scrolls inside itself only if the
+ * confirm panel makes it taller than the viewport.
  *
- * Motion: the whole screen slides up from the bottom of the viewport on
- * entry (~300ms, ease-out). Going back — the back arrow or the done
- * panel's "Back to wallet" — slides it back down before leaving.
+ * Motion: the screen slides up from the bottom of the viewport on
+ * entry (~300ms, ease-out). No slide-down exit animation — the exit
+ * state was kept in the router cache, so reopening the screen could
+ * restore it slid down below the viewport and blank (the same bug
+ * Send had). Leaving is instant instead, and the screen always shows.
  */
 export default function SwapPage() {
   const router = useRouter();
-  const [exiting, setExiting] = useState(false);
 
   function goBack() {
-    if (exiting) return;
-    setExiting(true);
-    window.setTimeout(() => router.push("/"), 300);
+    router.push("/");
   }
 
   return (
-    <div
-      className={`flex h-dvh flex-col overflow-hidden bg-white text-slate-800 ${
-        exiting ? "animate-slide-down" : "animate-slide-up"
-      }`}
-    >
+    <div className="flex h-dvh flex-col overflow-hidden bg-white text-slate-800 animate-slide-up">
       <main className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col px-4 pt-4">
         {/* Title can shrink and truncate so the row always fits at 360px:
             back arrow and Connect button stay intact, nothing is cut off
@@ -72,6 +67,8 @@ export default function SwapPage() {
           <SwapFlow onBackToWallet={goBack} />
         </div>
       </main>
+
+      <BottomNav />
     </div>
   );
 }

@@ -42,7 +42,8 @@ const HIDE_KEY = "paybridge.hideBalances";
  *   second, as in MiniPay.
  * - Balances list: under the card, a white card lists all eight coins
  *   with their real logos — each coin's own balance and what it is
- *   worth in USD₮ underneath it. The coin picker is gone: there is no
+ *   worth in USD₮ underneath it, highest value first like a normal
+ *   wallet (zero balances last). The coin picker is gone: there is no
  *   selected coin any more, the card always shows the total.
  * - Hide/show: there is no eye icon — tapping the big balance number
  *   itself toggles between the amount and "••••••", with a small hint
@@ -254,6 +255,17 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
     const v = coinUsd[c.key];
     if (v !== undefined) totalUsd += v;
   }
+  // Balances list order, like a normal wallet: highest USDT value
+  // first, zero balances last; a coin with no price yet sits after
+  // the valued ones.
+  const sortedCoins = [...COINS].sort((a, b) => {
+    const va = coinUsd[a.key];
+    const vb = coinUsd[b.key];
+    if (va === undefined && vb === undefined) return 0;
+    if (va === undefined) return 1;
+    if (vb === undefined) return -1;
+    return vb > va ? 1 : vb < va ? -1 : 0;
+  });
   function formatTotal(): string {
     if (hidden) return "$ ••••••";
     if (!balancesLoaded || !anyValueKnown) return "—";
@@ -413,7 +425,7 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
         <section className="mt-3 flex min-h-0 flex-1 flex-col rounded-[28px] border border-slate-200 bg-white p-4 shadow-sm">
           <h2 className="shrink-0 text-sm font-bold text-slate-800">Balances</h2>
           <ul className="mt-2 min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
-            {COINS.map((c) => {
+            {sortedCoins.map((c) => {
               const bal = balances[c.key] ?? null;
               const dec = decimals[c.key];
               const usd = coinUsd[c.key];
