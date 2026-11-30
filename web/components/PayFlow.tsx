@@ -434,30 +434,45 @@ export function PayFlow({
             return;
           }
           // MAX auto-adjust: the amount came from MAX and settling it
-          // (amount + fee) would exceed the send balance, so shrink the
-          // amount and let the debounced preview re-run with the adjusted
-          // amount. Textile settles amount + fee against the balance, so
-          // shrinking to exactly (balance − fee) still fails: the fee
-          // drifts a little between the preview and the firm quote, and
-          // a rounded display can push the amount back above the
-          // balance. The buffer is deliberately tiny (~2% of the fee
-          // plus a rounding allowance): fee drift runs to tens of base
-          // units, while a bigger buffer pushes MAX below Textile's
-          // ~$1 RFQ minimum when the balance is barely above it. The
+          // (amount + fee) would exceed the send balance, or it sits
+          // below the known RFQ minimum, so shrink or raise the amount
+          // and let the debounced preview re-run with the adjusted
+          // amount. Textile settles amount + fee against the balance, but
+          // the preview fee understates the fee Textile requires at the
+          // firm quote — the on-chain approval shows takerPays is just
+          // the sell amount, yet Textile's balance check needs sell plus
+          // a fee several times the preview fee, so a buffer sized to
+          // the preview fee still fails. The buffer is therefore 0.25%
+          // of the balance (plus a rounding allowance): it scales with
+          // trade size and covers that gap. But it is floored at just
+          // above the known RFQ minimum — when the balance is barely
+          // above the minimum, the buffer alone would push MAX under
+          // it and the firm quote would fail a different way. The
           // amount is truncated — never rounded up — so it can never
           // exceed the computed value. At most 2 adjustments per MAX
           // tap — after that the fee-guard warning below takes over
           // instead.
           const maxBalance = sellBalanceRef.current;
           const fee = BigInt(p.feeAmount);
+          const knownMin =
+            knownMinSell !== null &&
+            knownMinSell.sell === sellCurrency &&
+            knownMinSell.buy === currency
+              ? BigInt(knownMinSell.atomic)
+              : null;
           if (
             fromMaxRef.current &&
             maxBalance !== null &&
-            BigInt(p.takerPays) + fee > maxBalance &&
-            maxAdjustCountRef.current < 2
+            maxAdjustCountRef.current < 2 &&
+            (BigInt(p.takerPays) + fee > maxBalance ||
+              (knownMin !== null && BigInt(p.takerPays) < knownMin))
           ) {
-            const buffer = maxBalance / 100000n + fee / 50n;
-            const adjusted = maxBalance - fee - buffer;
+            const buffer = maxBalance / 400n + fee / 50n;
+            let adjusted = maxBalance - fee - buffer;
+            if (knownMin !== null) {
+              const minPlus = knownMin + maxBalance / 100000n;
+              if (adjusted < minPlus) adjusted = minPlus;
+            }
             const adjustedText = truncateDecimalAmount(
               formatUnits(adjusted, sellDecimals),
             ).replace(/,/g, "");
@@ -484,7 +499,7 @@ export function PayFlow({
       })();
     }, 600);
     return () => clearTimeout(timer);
-  }, [supplier, amount, sellCurrency, currency, ready, sellDecimals, buyDecimals, stage, address, preview, previewNonce]);
+  }, [supplier, amount, sellCurrency, currency, ready, sellDecimals, buyDecimals, stage, address, preview, previewNonce, knownMinSell]);
 
   // Remember a minimum Textile reported for this corridor, for this
   // session and the next (localStorage), so the form can show it before
@@ -862,21 +877,26 @@ export function PayFlow({
   const execIndex = steps.indexOf(execStep);
   const stepLabels = buildStepLabels(sellCoin.symbol, receiveCoin.symbol);
 
-  const rate =
+  // Rate is always quoted against 1 USD₮ (e.g. 1 USD₮ ≈ 1,444.02 cNGN)
+  // — the direction people think in, whichever side USD₮ is on. Every
+  // corridor here is USD₮ ↔ a local stablecoin, so the "local" side is
+  // whichever one is not USD₮.
+  const localPerUsdt =
     preview || firm?.quote
-      ? Number(
-          formatUnits(
-            BigInt((preview ?? firm!.quote!).buyAmount),
-            buyDecimals,
-          ),
-        ) /
-        Number(
-          formatUnits(
-            BigInt((preview ?? firm!.quote!).sellAmount),
-            sellDecimals,
-          ),
-        )
+      ? (() => {
+          const q = preview ?? firm!.quote!;
+          const sell = Number(
+            formatUnits(BigInt(q.sellAmount), sellDecimals),
+          );
+          const buy = Number(
+            formatUnits(BigInt(q.buyAmount), buyDecimals),
+          );
+          if (!sell || !buy) return null;
+          return sellCurrency === "USD_T" ? buy / sell : sell / buy;
+        })()
       : null;
+  const localSymbol =
+    sellCurrency === "USD_T" ? receiveCoin.symbol : sellCoin.symbol;
 
   return (
     <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
@@ -1197,11 +1217,11 @@ export function PayFlow({
                 {sellCoin.symbol}
               </dd>
             </div>
-            {rate !== null && (
+            {localPerUsdt !== null && (
               <div className="flex justify-between gap-4">
                 <dt className="shrink-0 text-slate-500">Rate</dt>
                 <dd className="min-w-0 font-semibold text-slate-800">
-                  1 {sellCoin.symbol} ≈ {rate.toLocaleString(undefined, { maximumFractionDigits: 4 })} {currency}
+                  1 USD₮ ≈ {localPerUsdt.toLocaleString(undefined, { maximumFractionDigits: 4 })} {localSymbol}
                 </dd>
               </div>
             )}
@@ -1264,11 +1284,11 @@ export function PayFlow({
               <dt className="shrink-0 text-slate-500">Invoice</dt>
               <dd className="min-w-0 break-all font-semibold text-slate-800">{invoice || "—"}</dd>
             </div>
-            {rate !== null && (
+            {localPerUsdt !== null && (
               <div className="flex justify-between gap-4">
                 <dt className="shrink-0 text-slate-500">Rate</dt>
                 <dd className="min-w-0 font-semibold text-slate-800">
-                  1 {sellCoin.symbol} ≈ {rate.toLocaleString(undefined, { maximumFractionDigits: 4 })} {currency}
+                  1 USD₮ ≈ {localPerUsdt.toLocaleString(undefined, { maximumFractionDigits: 4 })} {localSymbol}
                 </dd>
               </div>
             )}
