@@ -518,22 +518,41 @@ export function PayFlow({
     }
   }
 
-  // MAX: fill the amount with the full balance of the selected send
-  // currency. Truncated (never rounded up) to 4 decimals: rounding the
-  // balance up can push the amount a few base units above what the
-  // wallet actually holds, which Textile rejects as insufficient
-  // funds. The fee is deducted automatically once the preview comes
-  // back (see the preview handler): if amount + fee exceeds the
-  // balance, the amount is shrunk to (balance − fee − buffer) instead
-  // of warning.
+  // MAX: fill the amount directly with the lowered amount — the
+  // balance minus the fee minus the safety buffer — instead of the
+  // full balance. The fee is subtracted from the balance up front, so
+  // the form never flashes the full balance with a "more than your
+  // balance" warning while the preview catches up. The fee is the
+  // live preview's fee when there is one, else ~0.02% of the balance
+  // (Textile's fee rate); the preview auto-adjust below still
+  // fine-tunes it once the fresh quote lands. The stale preview and
+  // any error for the old amount are cleared at once so no old
+  // warning shows while the new estimate loads.
   function fillMax() {
     if (sellBalance === null || sellBalance === 0n) return;
     fromMaxRef.current = true;
     maxAdjustCountRef.current = 0;
-    const value = truncateDecimalAmount(
-      formatUnits(sellBalance, sellDecimals),
+    const feeEstimate =
+      preview !== null ? BigInt(preview.feeAmount) : sellBalance / 5000n;
+    const buffer = sellBalance / 400n + feeEstimate / 50n;
+    let value = sellBalance - feeEstimate - buffer;
+    if (value < 0n) value = 0n;
+    const knownMin =
+      knownMinSell !== null &&
+      knownMinSell.sell === sellCurrency &&
+      knownMinSell.buy === currency
+        ? BigInt(knownMinSell.atomic)
+        : null;
+    if (knownMin !== null) {
+      const minPlus = knownMin + sellBalance / 100000n;
+      if (value < minPlus) value = minPlus;
+    }
+    const text = truncateDecimalAmount(
+      formatUnits(value, sellDecimals),
     ).replace(/,/g, "");
-    setAmount(value);
+    setPreview(null);
+    setError(null);
+    setAmount(text);
   }
 
   function selectSellCurrency(c: FlowCurrency) {
