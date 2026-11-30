@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { erc20Abi, formatUnits, isAddress, parseUnits, type Address, type Hex } from "viem";
-import { formatDecimalAmount, formatTokenAmount } from "@/lib/format";
+import { formatDecimalAmount, formatTokenAmount, truncateDecimalAmount } from "@/lib/format";
 import {
   useAccount,
   useConnect,
@@ -400,20 +400,29 @@ export function PayFlow({
             );
             return;
           }
-          // MAX auto-adjust: the amount came from MAX and the fee pushes
-          // takerPays over the send balance, so shrink the amount to
-          // (balance − fee) and let the debounced preview re-run with the
-          // adjusted amount. At most 2 adjustments per MAX tap — after
-          // that the fee-guard warning below takes over instead.
+          // MAX auto-adjust: the amount came from MAX and settling it
+          // (amount + fee) would exceed the send balance, so shrink the
+          // amount and let the debounced preview re-run with the adjusted
+          // amount. Textile settles amount + fee against the balance, so
+          // shrinking to exactly (balance − fee) still fails: the fee
+          // drifts a little between the preview and the firm quote, and
+          // a rounded display can push the amount back above the
+          // balance. The buffer (0.1% of the balance + 1% of the fee)
+          // covers that drift, and the amount is truncated — never
+          // rounded up — so it can never exceed the computed value.
+          // At most 2 adjustments per MAX tap — after that the fee-guard
+          // warning below takes over instead.
           const maxBalance = sellBalanceRef.current;
+          const fee = BigInt(p.feeAmount);
           if (
             fromMaxRef.current &&
             maxBalance !== null &&
-            BigInt(p.takerPays) > maxBalance &&
+            BigInt(p.takerPays) + fee > maxBalance &&
             maxAdjustCountRef.current < 2
           ) {
-            const adjusted = maxBalance - BigInt(p.feeAmount);
-            const adjustedText = formatDecimalAmount(
+            const buffer = maxBalance / 1000n + fee / 100n;
+            const adjusted = maxBalance - fee - buffer;
+            const adjustedText = truncateDecimalAmount(
               formatUnits(adjusted, sellDecimals),
             ).replace(/,/g, "");
             if (adjusted > 0n && Number(adjustedText) >= 1) {
@@ -442,16 +451,18 @@ export function PayFlow({
   }, [supplier, amount, sellCurrency, currency, ready, sellDecimals, buyDecimals, stage, address, preview, previewNonce]);
 
   // MAX: fill the amount with the full balance of the selected send
-  // currency. Clean, parseable number — at most 4 decimal places, no
-  // thousands separators — so the live estimate picks it up exactly like
-  // a typed value. The fee is deducted automatically once the preview
-  // comes back (see the preview handler): if amount + fee exceeds the
-  // balance, the amount is shrunk to (balance − fee) instead of warning.
+  // currency. Truncated (never rounded up) to 4 decimals: rounding the
+  // balance up can push the amount a few base units above what the
+  // wallet actually holds, which Textile rejects as insufficient
+  // funds. The fee is deducted automatically once the preview comes
+  // back (see the preview handler): if amount + fee exceeds the
+  // balance, the amount is shrunk to (balance − fee − buffer) instead
+  // of warning.
   function fillMax() {
     if (sellBalance === null || sellBalance === 0n) return;
     fromMaxRef.current = true;
     maxAdjustCountRef.current = 0;
-    const value = formatDecimalAmount(
+    const value = truncateDecimalAmount(
       formatUnits(sellBalance, sellDecimals),
     ).replace(/,/g, "");
     setAmount(value);
@@ -523,7 +534,13 @@ export function PayFlow({
         );
       }
       // Fee guard: never proceed on a quote the wallet can't cover.
-      if (sellBalance !== null && BigInt(rfq.quote.takerPays) > sellBalance) {
+      // Textile settles amount + fee against the balance, so the guard
+      // checks the total, not just takerPays.
+      if (
+        sellBalance !== null &&
+        BigInt(rfq.quote.takerPays) + BigInt(rfq.quote.feeAmount) >
+          sellBalance
+      ) {
         throw new Error(
           "That amount plus the fee is more than your balance — lower the amount slightly.",
         );
@@ -703,15 +720,14 @@ export function PayFlow({
 
   const quoteExpired = stage === "confirm" && secondsLeft !== null && secondsLeft <= 0;
 
-  // Fee guard for the live estimate: the preview's takerPays is the exact
-  // amount leaving the wallet and can sit slightly above the typed amount
-  // because of the fee. If it exceeds the send balance, the user is warned
-  // and cannot proceed to a firm quote on that amount.
+  // Fee guard for the live estimate: settling costs amount + fee, so if
+  // the preview's takerPays plus its fee exceeds the send balance, the
+  // user is warned and cannot proceed to a firm quote on that amount.
   const takerPaysExceedsBalance =
     stage === "preview" &&
     preview !== null &&
     sellBalance !== null &&
-    BigInt(preview.takerPays) > sellBalance;
+    BigInt(preview.takerPays) + BigInt(preview.feeAmount) > sellBalance;
   const steps: ExecStep[] = ["approving", "swapping", "confirming", "paying", "done"];
   const execIndex = steps.indexOf(execStep);
   const stepLabels = buildStepLabels(sellCoin.symbol, receiveCoin.symbol);

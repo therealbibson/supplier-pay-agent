@@ -64,6 +64,31 @@ export function formatTokenAmount(raw: bigint, decimals: number): string {
 }
 
 /**
+ * Like formatDecimalAmount, but TRUNCATES the fraction to at most 4
+ * places instead of rounding. Use it for values that feed back into an
+ * amount input (e.g. MAX): rounding up can push the value a few base
+ * units above the on-chain balance, which Textile then rejects as
+ * insufficient funds.
+ */
+export function truncateDecimalAmount(value: string): string {
+  const s = value.trim();
+  if (s === "" || s === "-" || Number.isNaN(Number(s))) return "0.00";
+  let neg = false;
+  let rest = s;
+  if (rest.startsWith("-")) {
+    neg = true;
+    rest = rest.slice(1);
+  }
+  const [wholeRaw = "0", fracRaw = ""] = rest.split(".");
+  const whole = wholeRaw.replace(/^0+(?=\d)/, "") || "0";
+  let frac = fracRaw.slice(0, 4);
+  while (frac.length > 2 && frac.endsWith("0")) frac = frac.slice(0, -1);
+  while (frac.length < 2) frac += "0";
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${neg ? "-" : ""}${grouped}.${frac}`;
+}
+
+/**
  * Format an amount to exactly 2 decimal places (rounded, with thousands
  * separators), e.g. "49.95". Used for the USDT-equivalent line on the
  * balance card ("≈ $49.95"). Display-only, like formatDecimalAmount.
