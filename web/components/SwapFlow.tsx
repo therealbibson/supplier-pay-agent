@@ -208,6 +208,17 @@ export function SwapFlow({
   const fromMaxRef = useRef(false);
   const maxAdjustCountRef = useRef(0);
   const sellBalanceRef = useRef<bigint | null>(null);
+  // Inputs the live firm quote was requested with. The preview effect
+  // drops a firm quote when the inputs change — but it must not drop
+  // the quote the moment it arrives: the stage change into "confirm"
+  // is not an input change. Without this, every issued quote was
+  // discarded the instant it arrived, so the confirm panel could never
+  // appear and the quote's funds stayed reserved until its deadline.
+  const firmInputsRef = useRef<{
+    amount: string;
+    sell: FlowCurrency;
+    buy: FlowCurrency;
+  } | null>(null);
 
   const onCelo = isConnected && chainId === CHAIN.id;
   const ready = onCelo && !!address && !!publicClient && !!walletClient;
@@ -391,10 +402,21 @@ export function SwapFlow({
     previewReqRef.current += 1;
     if (!ready || stage === "executing" || stage === "done") return;
     // Inputs changed while a firm quote was showing: that quote was for the
-    // old inputs, so drop it and fall back to a live preview.
+    // old inputs, so drop it and fall back to a live preview. The quote's
+    // own inputs are recorded when it is requested (firmInputsRef) — the
+    // stage change into "confirm" alone is not an input change, so a
+    // freshly arrived quote survives.
     if (stage === "confirm") {
-      setFirm(null);
-      setStage("preview");
+      const f = firmInputsRef.current;
+      if (
+        f === null ||
+        f.amount !== amount.trim() ||
+        f.sell !== sellCurrency ||
+        f.buy !== currency
+      ) {
+        setFirm(null);
+        setStage("preview");
+      }
       return;
     }
     const trimmedAmount = amount.trim();
@@ -677,6 +699,11 @@ export function SwapFlow({
           `That amount plus the fee is more than your balance — the quote needs ${formatUnits(totalDebit, sellDecimals)} ${sellCurrency} but your wallet holds ${formatUnits(sellBalance, sellDecimals)} ${sellCurrency}. Lower the amount slightly.`,
         );
       }
+      firmInputsRef.current = {
+        amount: amount.trim(),
+        sell: sellCurrency,
+        buy: currency,
+      };
       setFirm(rfq);
       setStage("confirm");
     } catch (err) {
@@ -869,6 +896,7 @@ export function SwapFlow({
     fromMaxRef.current = false;
     maxAdjustCountRef.current = 0;
     reportedRef.current = false;
+    firmInputsRef.current = null;
     progressRef.current = {
       approvalHash: null,
       swapHash: null,
