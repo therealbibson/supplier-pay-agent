@@ -97,6 +97,9 @@ type FlowCurrency = keyof typeof TOKENS;
 /** Persisted send-currency choice (display preference only). */
 const SEND_CURRENCY_KEY = "paybridge.sendCurrency";
 
+/** Last RFQ minimum Textile reported for a corridor (atomic sell units). */
+const MIN_SELL_KEY = "paybridge.minSell";
+
 function buildStepLabels(
   sellSymbol: string,
   buySymbol: string,
@@ -150,6 +153,14 @@ export function PayFlow({
   const [fillPending, setFillPending] = useState(false);
   const [preview, setPreview] = useState<PreviewQuote | null>(null);
   const [firm, setFirm] = useState<RfqResponse | null>(null);
+  // Last RFQ minimum Textile reported for a corridor, as atomic sell
+  // units — shown under the amount field so the minimum is visible
+  // before the next attempt instead of failing again.
+  const [knownMinSell, setKnownMinSell] = useState<{
+    sell: FlowCurrency;
+    buy: FlowCurrency;
+    atomic: string;
+  } | null>(null);
   // Decimals and balances for every sendable stablecoin, read on-chain
   // (never guessed) once the wallet connects. The picker rows and the
   // balance under the amount input read from these maps.
@@ -237,7 +248,8 @@ export function PayFlow({
   const tokenDetailsFailed =
     decimalsMissing && inputsEntered && tokenDetailsState === "done";
 
-  // Load the persisted send currency on the client.
+  // Load the persisted send currency and the last reported RFQ minimum
+  // on the client.
   useEffect(() => {
     try {
       const c = window.localStorage.getItem(SEND_CURRENCY_KEY);
@@ -246,6 +258,27 @@ export function PayFlow({
         (Object.keys(TOKENS) as FlowCurrency[]).includes(c as FlowCurrency)
       ) {
         setSellCurrency(c as FlowCurrency);
+      }
+      const rawMin = window.localStorage.getItem(MIN_SELL_KEY);
+      if (rawMin) {
+        const parsed = JSON.parse(rawMin) as {
+          sell?: string;
+          buy?: string;
+          atomic?: string;
+        };
+        if (
+          parsed &&
+          typeof parsed.atomic === "string" &&
+          /^\d+$/.test(parsed.atomic) &&
+          (Object.keys(TOKENS) as string[]).includes(parsed.sell ?? "") &&
+          (Object.keys(TOKENS) as string[]).includes(parsed.buy ?? "")
+        ) {
+          setKnownMinSell({
+            sell: parsed.sell as FlowCurrency,
+            buy: parsed.buy as FlowCurrency,
+            atomic: parsed.atomic,
+          });
+        }
       }
     } catch {
       // Storage unavailable — the USD₮ default stands.
@@ -407,11 +440,14 @@ export function PayFlow({
           // shrinking to exactly (balance − fee) still fails: the fee
           // drifts a little between the preview and the firm quote, and
           // a rounded display can push the amount back above the
-          // balance. The buffer (0.1% of the balance + 1% of the fee)
-          // covers that drift, and the amount is truncated — never
-          // rounded up — so it can never exceed the computed value.
-          // At most 2 adjustments per MAX tap — after that the fee-guard
-          // warning below takes over instead.
+          // balance. The buffer is deliberately tiny (~2% of the fee
+          // plus a rounding allowance): fee drift runs to tens of base
+          // units, while a bigger buffer pushes MAX below Textile's
+          // ~$1 RFQ minimum when the balance is barely above it. The
+          // amount is truncated — never rounded up — so it can never
+          // exceed the computed value. At most 2 adjustments per MAX
+          // tap — after that the fee-guard warning below takes over
+          // instead.
           const maxBalance = sellBalanceRef.current;
           const fee = BigInt(p.feeAmount);
           if (
@@ -420,7 +456,7 @@ export function PayFlow({
             BigInt(p.takerPays) + fee > maxBalance &&
             maxAdjustCountRef.current < 2
           ) {
-            const buffer = maxBalance / 1000n + fee / 100n;
+            const buffer = maxBalance / 100000n + fee / 50n;
             const adjusted = maxBalance - fee - buffer;
             const adjustedText = truncateDecimalAmount(
               formatUnits(adjusted, sellDecimals),
@@ -449,6 +485,23 @@ export function PayFlow({
     }, 600);
     return () => clearTimeout(timer);
   }, [supplier, amount, sellCurrency, currency, ready, sellDecimals, buyDecimals, stage, address, preview, previewNonce]);
+
+  // Remember a minimum Textile reported for this corridor, for this
+  // session and the next (localStorage), so the form can show it before
+  // the next attempt instead of failing again.
+  function saveKnownMinSell(
+    sell: FlowCurrency,
+    buy: FlowCurrency,
+    atomic: bigint,
+  ) {
+    const value = { sell, buy, atomic: atomic.toString() };
+    setKnownMinSell(value);
+    try {
+      window.localStorage.setItem(MIN_SELL_KEY, JSON.stringify(value));
+    } catch {
+      // Storage unavailable — the in-memory value still guides this session.
+    }
+  }
 
   // MAX: fill the amount with the full balance of the selected send
   // currency. Truncated (never rounded up) to 4 decimals: rounding the
@@ -549,6 +602,20 @@ export function PayFlow({
       setFirm(rfq);
       setStage("confirm");
     } catch (err) {
+      // Textile reports its RFQ minimum in the error itself — remember
+      // it for this corridor so the form can show it before the next
+      // attempt instead of failing again.
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const minMatch = rawMessage.match(
+        /below the RFQ minimum \((\d+) atomic units\)/,
+      );
+      if (minMatch) {
+        try {
+          saveKnownMinSell(sellCurrency, currency, BigInt(minMatch[1]));
+        } catch {
+          // Unparseable minimum — the error message still says it.
+        }
+      }
       // When Textile reports required/available (e.g. insufficient_funds),
       // show the numbers in the error: they say whether Textile sees too
       // little in the wallet or is asking for more than the amount + fee.
@@ -748,6 +815,44 @@ export function PayFlow({
     preview !== null &&
     sellBalance !== null &&
     BigInt(preview.takerPays) + BigInt(preview.feeAmount) > sellBalance;
+
+  // Minimum send for this corridor. The exact value comes from Textile
+  // itself when a firm quote has reported it (remembered per corridor);
+  // before that, the live preview rate estimates it as the sell amount
+  // that buys 1 unit of the receive currency (about $1 when receiving a
+  // USD stablecoin). The estimate runs a touch high — Textile's own
+  // minimum sits slightly below it — so it is display-only: it never
+  // blocks a quote, only the exact reported minimum warns.
+  const knownMinForPair =
+    knownMinSell !== null &&
+    knownMinSell.sell === sellCurrency &&
+    knownMinSell.buy === currency
+      ? BigInt(knownMinSell.atomic)
+      : null;
+  const estimatedMinSell =
+    knownMinForPair === null && preview !== null && preview.rateRay
+      ? (() => {
+          try {
+            return (
+              (10n ** BigInt(buyDecimals) * 10n ** 27n) /
+              BigInt(preview.rateRay)
+            );
+          } catch {
+            return null;
+          }
+        })()
+      : null;
+  const amountBelowKnownMin =
+    knownMinForPair !== null &&
+    /^\d+(\.\d+)?$/.test(amountTrimmed) &&
+    !Number.isNaN(amountNum) &&
+    (() => {
+      try {
+        return parseUnits(amountTrimmed, sellDecimals) < knownMinForPair;
+      } catch {
+        return false;
+      }
+    })();
   const steps: ExecStep[] = ["approving", "swapping", "confirming", "paying", "done"];
   const execIndex = steps.indexOf(execStep);
   const stepLabels = buildStepLabels(sellCoin.symbol, receiveCoin.symbol);
@@ -891,6 +996,27 @@ export function PayFlow({
               <p className="mt-1 text-xs text-slate-500">
                 Balance: {formatTokenAmount(sellBalance, sellDecimals)}{" "}
                 {sellCoin.symbol}
+              </p>
+            )}
+            {knownMinForPair !== null && (
+              <p className="mt-1 text-xs text-slate-500">
+                Minimum send:{" "}
+                {formatTokenAmount(knownMinForPair, sellDecimals)}{" "}
+                {sellCoin.symbol}
+              </p>
+            )}
+            {knownMinForPair === null && estimatedMinSell !== null && (
+              <p className="mt-1 text-xs text-slate-500">
+                Minimum send ≈{" "}
+                {formatTokenAmount(estimatedMinSell, sellDecimals)}{" "}
+                {sellCoin.symbol}
+              </p>
+            )}
+            {amountBelowKnownMin && knownMinForPair !== null && (
+              <p className="mt-1 text-xs text-red-700">
+                Below the minimum — send at least{" "}
+                {formatTokenAmount(knownMinForPair, sellDecimals)}{" "}
+                {sellCoin.symbol}.
               </p>
             )}
             {amountBelowMin && (
