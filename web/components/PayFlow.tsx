@@ -819,8 +819,10 @@ export function PayFlow({
   // Minimum send for this corridor. The exact value comes from Textile
   // itself when a firm quote has reported it (remembered per corridor);
   // before that, the live preview rate estimates it as the sell amount
-  // that buys 1 unit of the receive currency (about $1 when receiving a
-  // USD stablecoin). The estimate runs a touch high — Textile's own
+  // that buys 1 unit of the receive currency — which is about $1 when
+  // receiving USD₮, so the estimate is only shown for USD₮ receives
+  // (for other pairs 1 buy unit is not $1, and the estimate would be
+  // meaningless). The estimate runs a touch high — Textile's own
   // minimum sits slightly below it — so it is display-only: it never
   // blocks a quote, only the exact reported minimum warns.
   const knownMinForPair =
@@ -830,7 +832,10 @@ export function PayFlow({
       ? BigInt(knownMinSell.atomic)
       : null;
   const estimatedMinSell =
-    knownMinForPair === null && preview !== null && preview.rateRay
+    knownMinForPair === null &&
+    currency === "USD_T" &&
+    preview !== null &&
+    preview.rateRay
       ? (() => {
           try {
             return (
@@ -1003,13 +1008,14 @@ export function PayFlow({
                 Minimum send:{" "}
                 {formatTokenAmount(knownMinForPair, sellDecimals)}{" "}
                 {sellCoin.symbol}
+                {currency === "USD_T" ? " (≈ $1)" : ""}
               </p>
             )}
             {knownMinForPair === null && estimatedMinSell !== null && (
               <p className="mt-1 text-xs text-slate-500">
                 Minimum send ≈{" "}
                 {formatTokenAmount(estimatedMinSell, sellDecimals)}{" "}
-                {sellCoin.symbol}
+                {sellCoin.symbol} (≈ $1)
               </p>
             )}
             {amountBelowKnownMin && knownMinForPair !== null && (
