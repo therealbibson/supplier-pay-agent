@@ -224,10 +224,14 @@ export function PayFlow({
   const ready = onCelo && !!address && !!publicClient && !!walletClient;
 
   // Selected coins and their on-chain data, derived from the maps.
+  // Looked up in COINS (all 8), not SENDABLE_COINS: CELO is a valid
+  // send coin here, and looking it up in the stablecoins-only list
+  // silently fell back to USD₮/cNGN — the screen showed the wrong
+  // coins even though the state was CELO.
   const sellCoin: CoinDef =
-    SENDABLE_COINS.find((c) => c.key === sellCurrency) ?? SENDABLE_COINS[0];
+    COINS.find((c) => c.key === sellCurrency) ?? COINS[0];
   const receiveCoin: CoinDef =
-    SENDABLE_COINS.find((c) => c.key === currency) ?? SENDABLE_COINS[1];
+    COINS.find((c) => c.key === currency) ?? COINS[1];
   // The receive list. CELO has no Textile corridor, so a CELO send can
   // only reach CELO itself (direct transfer). Otherwise the send coin
   // itself is offered too — picking it means a direct transfer of that
@@ -261,17 +265,24 @@ export function PayFlow({
     (!isAddress(supplierTrimmed) || supplierIsOwnAddress);
   const amountTrimmed = amount.trim();
   const amountNum = Number(amountTrimmed);
+  // The amount floor: 1 for swaps and stablecoin direct sends, but
+  // 0.001 for a CELO direct send — CELO is a gas token held in small
+  // amounts, and a 1 CELO floor would make the feature unusable for a
+  // typical gas balance (and is far above the ~0.00002 CELO a transfer
+  // costs in gas).
+  const minAmount =
+    sellCurrency === currency && sellCurrency === "CELO" ? 0.001 : 1;
   const amountBelowMin =
     /^\d+(\.\d+)?$/.test(amountTrimmed) &&
     !Number.isNaN(amountNum) &&
     amountNum > 0 &&
-    amountNum < 1;
+    amountNum < minAmount;
   // Same coin on both sides: a direct transfer of that coin, no swap.
   const directMode = sellCurrency === currency;
   const directAmountValid =
     /^\d+(\.\d+)?$/.test(amountTrimmed) &&
     !Number.isNaN(amountNum) &&
-    amountNum >= 1;
+    amountNum >= minAmount;
   // A direct transfer costs exactly the amount (gas is CELO, not the
   // token), so it only needs to fit the balance — no fee on top.
   // Except CELO itself: it pays its own gas, so the amount must leave
@@ -1250,7 +1261,7 @@ export function PayFlow({
             )}
             {amountBelowMin && (
               <p className="mt-1 text-xs text-amber-700">
-                Minimum amount is 1.
+                Minimum amount is {minAmount}.
               </p>
             )}
           </div>

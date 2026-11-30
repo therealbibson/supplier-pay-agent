@@ -22,6 +22,7 @@ import {
 import {
   CoinIcon,
   CoinPicker,
+  COINS,
   SENDABLE_COINS,
   type CoinDef,
   type CoinKey,
@@ -212,10 +213,14 @@ export function SwapFlow({
   const ready = onCelo && !!address && !!publicClient && !!walletClient;
 
   // Selected coins and their on-chain data, derived from the maps.
+  // Looked up in COINS (all 8), not SENDABLE_COINS: the stablecoins-
+  // only list silently falls back to USD₮/cNGN for any coin it
+  // doesn't contain, so a coin outside that list would display wrong
+  // even though the state was right (as happened with CELO in Send).
   const sellCoin: CoinDef =
-    SENDABLE_COINS.find((c) => c.key === sellCurrency) ?? SENDABLE_COINS[0];
+    COINS.find((c) => c.key === sellCurrency) ?? COINS[0];
   const receiveCoin: CoinDef =
-    SENDABLE_COINS.find((c) => c.key === currency) ?? SENDABLE_COINS[1];
+    COINS.find((c) => c.key === currency) ?? COINS[1];
   // A local send can only reach USD₮ (local→local corridors don't
   // exist on Textile), so for a local send the receive list is just
   // USD₮ — offering the other locals only leads to a dead-end "no
