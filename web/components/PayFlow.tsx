@@ -91,6 +91,8 @@ function TxLink({ hash, label }: { hash: Hex; label: string }) {
  * `corridor_unavailable`), so it cannot be sold through a quote.
  * USD₮ is a valid receive currency when the send is a local coin —
  * cNGN→USD₮ quotes, but local→local pairs have no corridor at all.
+ * Picking the SAME coin on both sides is a direct transfer instead:
+ * no Textile quote, no swap, the coin goes straight to the address.
  */
 type FlowCurrency = keyof typeof TOKENS;
 
@@ -172,6 +174,11 @@ export function PayFlow({
   >({});
   const [celoBalance, setCeloBalance] = useState<bigint | null>(null);
   const [txs, setTxs] = useState<TxHashes>({});
+  // Direct same-coin send: the transfer hash once it lands, and whether
+  // one is in flight (the executing panel shows a simple "Sending…"
+  // state for it instead of the swap steps).
+  const [directTx, setDirectTx] = useState<Hex | null>(null);
+  const [directSending, setDirectSending] = useState(false);
   const [filledBuyAmount, setFilledBuyAmount] = useState<string | null>(null);
   const [attributionOk, setAttributionOk] = useState<boolean | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
@@ -214,15 +221,16 @@ export function PayFlow({
     SENDABLE_COINS.find((c) => c.key === sellCurrency) ?? SENDABLE_COINS[0];
   const receiveCoin: CoinDef =
     SENDABLE_COINS.find((c) => c.key === currency) ?? SENDABLE_COINS[1];
-  // A local send can only reach USD₮ (local→local corridors don't
-  // exist on Textile), so for a local send the receive list is just
-  // USD₮ — offering the other locals only leads to a dead-end "no
-  // quote" error. A USD₮ send can reach any local coin. The list also
-  // always excludes the send coin itself.
+  // The receive list: the send coin itself is offered too — picking
+  // it means a direct transfer of that coin (no swap, no Textile
+  // quote). Otherwise a USD₮ send can reach any local coin, and a
+  // local send can only reach USD₮ (swapping between different local
+  // coins has no corridor on Textile).
   const receiveCoins = SENDABLE_COINS.filter(
     (c) =>
-      c.key !== sellCurrency &&
-      (sellCurrency === "USD_T" || c.key === "USD_T"),
+      c.key === sellCurrency ||
+      sellCurrency === "USD_T" ||
+      c.key === "USD_T",
   );
   // 6 is only a display fallback before the on-chain read lands; the
   // preview never quotes until the real decimals are known (see below).
@@ -247,6 +255,33 @@ export function PayFlow({
     !Number.isNaN(amountNum) &&
     amountNum > 0 &&
     amountNum < 1;
+  // Same coin on both sides: a direct transfer of that coin, no swap.
+  const directMode = sellCurrency === currency;
+  const directAmountValid =
+    /^\d+(\.\d+)?$/.test(amountTrimmed) &&
+    !Number.isNaN(amountNum) &&
+    amountNum >= 1;
+  // A direct transfer costs exactly the amount (gas is CELO, not the
+  // token), so it only needs to fit the balance — no fee on top.
+  const directExceedsBalance =
+    directMode &&
+    sellBalance !== null &&
+    directAmountValid &&
+    (() => {
+      try {
+        return parseUnits(amountTrimmed, sellDecimals) > sellBalance;
+      } catch {
+        return false;
+      }
+    })();
+  const directCanSend =
+    directMode &&
+    ready &&
+    !busy &&
+    isAddress(supplierTrimmed) &&
+    !supplierIsOwnAddress &&
+    directAmountValid &&
+    !directExceedsBalance;
   const decimalsMissing =
     ready &&
     (allDecimals[sellCurrency] === undefined ||
@@ -268,10 +303,10 @@ export function PayFlow({
       ) {
         setSellCurrency(c as FlowCurrency);
         // The persisted send coin may be a local one while the receive
-        // default is cNGN — that pair (cNGN→cNGN, or any local→local)
-        // has no corridor, so a local send resets receive to USD₮
-        // here too, not only when the send coin is picked by hand.
-        if (c !== "USD_T") setCurrency("USD_T");
+        // default is cNGN. Same coin is a valid direct send, so it
+        // stays; but a DIFFERENT local pair has no corridor, so only
+        // then does receive reset to USD₮.
+        if (c !== "USD_T" && c !== "cNGN") setCurrency("USD_T");
       }
       const rawMin = window.localStorage.getItem(MIN_SELL_KEY);
       if (rawMin) {
@@ -410,15 +445,15 @@ export function PayFlow({
       if (stage === "preview") setStage("form");
       return;
     }
-    // Same coin on both sides has no corridor — never send it to
-    // Textile, say so plainly. (The pickers and the persisted-currency
-    // load above should prevent this, but this is the backstop.)
+    // Same coin on both sides is a direct transfer, not a swap — no
+    // Textile quote. The form shows the direct-send note and Send
+    // button instead of an estimate, so clear any stale preview and
+    // drop back to the form. (A firm quote showing can't reach here —
+    // the effect drops it to a preview first, above.)
     if (sellCurrency === currency) {
       setPreview(null);
       setPreviewLoading(false);
-      setError(
-        `You can't send ${sellCoin.symbol} to itself — pick a different receive currency.`,
-      );
+      setError(null);
       if (stage === "preview") setStage("form");
       return;
     }
@@ -558,6 +593,18 @@ export function PayFlow({
     if (sellBalance === null || sellBalance === 0n) return;
     fromMaxRef.current = true;
     maxAdjustCountRef.current = 0;
+    // Same coin: a direct transfer costs exactly the amount (gas is
+    // CELO, not the token), so MAX can fill the whole balance — no fee
+    // or buffer to hold back.
+    if (sellCurrency === currency) {
+      const text = truncateDecimalAmount(
+        formatUnits(sellBalance, sellDecimals),
+      ).replace(/,/g, "");
+      setPreview(null);
+      setError(null);
+      setAmount(text);
+      return;
+    }
     const feeEstimate =
       preview !== null ? BigInt(preview.feeAmount) : sellBalance / 5000n;
     const buffer = sellBalance / 400n + feeEstimate / 50n;
@@ -588,11 +635,14 @@ export function PayFlow({
     } catch {
       // Ignore storage failures.
     }
-    // The receive coin must differ from the send coin. A local send can
-    // only reach USD₮ (local→local corridors don't exist on Textile),
-    // so it defaults the receive side to USD₮; a USD₮ send defaults
-    // back to cNGN.
-    if (currency === c) setCurrency(c === "USD_T" ? "cNGN" : "USD_T");
+    // Same coin on both sides is now a valid direct send, so it must
+    // not be forced away. But a local send can only reach USD₮ or
+    // itself — if the new send is a local coin and the receive side is
+    // a DIFFERENT local coin, that pair has no corridor, so receive
+    // resets to USD₮; a USD₮ send leaves receive alone.
+    if (c !== "USD_T" && currency !== "USD_T" && currency !== c) {
+      setCurrency("USD_T");
+    }
     setSellPickerOpen(false);
   }
 
@@ -751,6 +801,45 @@ export function PayFlow({
     }
   }
 
+  /**
+   * Direct same-coin send: one plain ERC-20 transfer to the recipient
+   * through the tagged wallet client — no Textile quote, no swap, no
+   * swap fee. The transfer itself carries the attribution tag.
+   */
+  async function executeDirectSend() {
+    if (!publicClient || !walletClient || !address || !directCanSend) return;
+    setError(null);
+    setBusy(true);
+    setDirectSending(true);
+    setStage("executing");
+    try {
+      const tagged = getTaggedWalletClient(walletClient);
+      const sendAmount = parseUnits(amountTrimmed, sellDecimals);
+      const hash = await paySupplier(
+        publicClient,
+        tagged,
+        TOKENS[sellCurrency],
+        supplierTrimmed as Address,
+        sendAmount,
+        address,
+      );
+      setDirectTx(hash);
+      const codes = await verifyAttribution(publicClient, hash);
+      setAttributionOk(!!codes && codes.includes(ATTRIBUTION_TAG));
+      setStage("done");
+      if (!reportedRef.current) {
+        reportedRef.current = true;
+        onPaymentDone?.();
+      }
+    } catch (err) {
+      setError(friendlyError(err));
+      setStage("form");
+    } finally {
+      setBusy(false);
+      setDirectSending(false);
+    }
+  }
+
   async function execute() {
     if (!firm?.quote || !firm.transactions || !address || !walletClient || !publicClient) return;
     setError(null);
@@ -852,6 +941,8 @@ export function PayFlow({
     setPreview(null);
     setFirm(null);
     setTxs({});
+    setDirectTx(null);
+    setDirectSending(false);
     setFilledBuyAmount(null);
     setAttributionOk(null);
     fromMaxRef.current = false;
@@ -1068,7 +1159,9 @@ export function PayFlow({
                 {sellCoin.symbol}
               </p>
             )}
-            {knownMinForPair !== null && (
+            {/* The RFQ minimum only applies to swaps — a direct send
+                has no Textile minimum, just the 1-unit minimum below. */}
+            {!directMode && knownMinForPair !== null && (
               <p className="mt-1 text-xs text-slate-500">
                 Minimum send:{" "}
                 {formatTokenAmount(knownMinForPair, sellDecimals)}{" "}
@@ -1076,14 +1169,14 @@ export function PayFlow({
                 {currency === "USD_T" ? " (≈ $1)" : ""}
               </p>
             )}
-            {knownMinForPair === null && estimatedMinSell !== null && (
+            {!directMode && knownMinForPair === null && estimatedMinSell !== null && (
               <p className="mt-1 text-xs text-slate-500">
                 Minimum send ≈{" "}
                 {formatTokenAmount(estimatedMinSell, sellDecimals)}{" "}
                 {sellCoin.symbol} (≈ $1)
               </p>
             )}
-            {amountBelowKnownMin && knownMinForPair !== null && (
+            {!directMode && amountBelowKnownMin && knownMinForPair !== null && (
               <p className="mt-1 text-xs text-red-700">
                 Below the minimum — send at least{" "}
                 {formatTokenAmount(knownMinForPair, sellDecimals)}{" "}
@@ -1135,8 +1228,9 @@ export function PayFlow({
             </button>
             {sellCurrency !== "USD_T" && (
               <p className="mt-1 text-xs text-slate-500">
-                Sending {sellCoin.symbol} can only reach USD₮ — swapping
-                between local currencies isn&apos;t supported.
+                Sending {sellCoin.symbol} can only reach USD₮ or itself —
+                swapping between different local currencies isn&apos;t
+                supported.
               </p>
             )}
             {celoBalance !== null && celoBalance === 0n && (
@@ -1145,6 +1239,39 @@ export function PayFlow({
               </p>
             )}
           </div>
+
+          {/* Direct send — same coin on both sides. No swap, no Textile
+              quote and no swap fee: the coin goes straight to the
+              address above. Only a little CELO gas applies. */}
+          {directMode && (
+            <div className="rounded-xl bg-green-50 p-4">
+              <p className="text-sm font-semibold text-slate-800">
+                Direct send — no swap
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                You&apos;re sending {sellCoin.symbol} and the recipient gets{" "}
+                {sellCoin.symbol} — the same coin, so there&apos;s no swap
+                and no Textile fee.
+              </p>
+              {directExceedsBalance && (
+                <p className="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-medium text-amber-800">
+                  That amount is more than your balance — lower it slightly.
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => void executeDirectSend()}
+                disabled={!directCanSend}
+                className="mt-3 w-full rounded-full bg-green-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-green-700 disabled:opacity-50"
+              >
+                {busy
+                  ? "Sending…"
+                  : directAmountValid
+                    ? `Send ${amountTrimmed} ${sellCoin.symbol}`
+                    : "Send"}
+              </button>
+            </div>
+          )}
 
           <div>
             <label
@@ -1380,6 +1507,20 @@ export function PayFlow({
 
       {stage === "executing" && (
         <div className="mt-6">
+          {directSending ? (
+            /* Direct send in flight: one transfer, no swap steps. */
+            <div className="rounded-xl bg-slate-50 p-5">
+              <p className="text-sm font-semibold text-slate-800">
+                Sending {amountTrimmed} {sellCoin.symbol}…
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Confirm the transfer in your wallet if asked. The coin goes
+                straight to the recipient — no swap.
+              </p>
+              {directTx && <TxLink hash={directTx} label="Transaction" />}
+            </div>
+          ) : (
+          <>
           <ol className="space-y-3">
             {steps.map((step, i) => {
               const done = i < execIndex || step === "done" && execStep === "done";
@@ -1439,6 +1580,8 @@ export function PayFlow({
             Every transaction carries the PayBridge attribution tag{" "}
             <code className="font-mono">{ATTRIBUTION_TAG}</code>.
           </p>
+          </>
+          )}
         </div>
       )}
 
@@ -1504,6 +1647,73 @@ export function PayFlow({
               className="rounded-full bg-green-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-green-700"
             >
               Make another payment
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (onBackToWallet) onBackToWallet();
+                else router.push("/");
+              }}
+              className="rounded-full border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              Back to wallet
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Direct same-coin send — done. No firm quote exists for it, so
+          this panel keys off the transfer hash instead. */}
+      {stage === "done" && directTx !== null && (
+        <div className="mt-6 rounded-xl border border-green-600 bg-green-50 p-5">
+          <p className="text-lg font-bold text-slate-800">Payment sent ✓</p>
+          <dl className="mt-3 space-y-2 text-sm">
+            <div className="flex justify-between gap-4">
+              <dt className="shrink-0 text-slate-500">You paid</dt>
+              <dd className="min-w-0 font-semibold text-slate-800">
+                {amountTrimmed} {sellCoin.symbol}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="shrink-0 text-slate-500">Recipient received</dt>
+              <dd className="min-w-0 font-semibold text-slate-800">
+                {amountTrimmed} {sellCoin.symbol}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="shrink-0 text-slate-500">Fee</dt>
+              <dd className="min-w-0 font-semibold text-slate-800">
+                No swap fee — only gas (CELO)
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="shrink-0 text-slate-500">Recipient</dt>
+              <dd className="min-w-0 break-all font-mono text-xs font-medium text-slate-800">
+                {supplierTrimmed}
+              </dd>
+            </div>
+          </dl>
+          <div className="mt-4 space-y-1.5">
+            <TxLink hash={directTx} label="Transfer" />
+          </div>
+          {attributionOk === true && (
+            <p className="mt-3 text-xs font-semibold text-green-700">
+              ✓ Attribution tag verified on-chain.
+            </p>
+          )}
+          {attributionOk === false && (
+            <p className="mt-3 text-xs text-amber-700">
+              The tag was included in the transfer — it could not be
+              verified automatically. Check the transfer on Celoscan.
+            </p>
+          )}
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={resetAll}
+              className="rounded-full bg-green-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-green-700"
+            >
+              Send another
             </button>
             <button
               type="button"
