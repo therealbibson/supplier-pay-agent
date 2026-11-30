@@ -68,13 +68,16 @@ const TABS = [
 ] as const;
 
 /**
- * MiniPay-style fixed bottom tab bar. Three tabs, same routes as before
- * so existing links keep working. Active tab is green, inactive slate.
+ * MiniPay-style bottom tab bar, in the screen's flow (not fixed): each
+ * screen is a fixed-height flex column — header, content, then this bar
+ * — so the screen fits the viewport with no page scroll. Three tabs,
+ * same routes as before so existing links keep working. Active tab is
+ * green, inactive slate.
  */
 export function BottomNav() {
   const pathname = usePathname();
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 backdrop-blur">
+    <nav className="shrink-0 border-t border-slate-200 bg-white/95 backdrop-blur">
       <div className="mx-auto flex max-w-lg items-stretch justify-around px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5">
         {TABS.map(({ href, label, Icon }) => {
           const active = pathname === href;

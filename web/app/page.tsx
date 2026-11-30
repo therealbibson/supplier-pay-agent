@@ -3,18 +3,15 @@
 import { useState } from "react";
 import { useAccount } from "wagmi";
 import { Header } from "@/components/Header";
-import { Footer } from "@/components/Footer";
 import { BottomNav } from "@/components/BottomNav";
 import { WalletBalances } from "@/components/WalletBalances";
-import { RecentPayments } from "@/components/RecentPayments";
-import { GITHUB_REPO } from "@/lib/config";
 
 /**
- * Home is the wallet itself: balances, send, activity, trust strip.
- * MiniPay-style: green balance card, Send / Receive actions beneath it,
- * then recent activity. Send lives on its own screen (/send). No
- * marketing sections — How it works lives on its own page. Activity is a
- * preview of the same on-chain history the History page shows.
+ * Home is the wallet itself, one fixed screen — no page scroll:
+ * header, the balance card with the total and the per-coin list, then
+ * the bottom tabs. Recent activity lives on History and the trust
+ * note on How it works, so nothing here needs to scroll. Send lives
+ * on its own screen (/send). Receive is a bottom sheet.
  */
 export default function Home() {
   const [showReceive, setShowReceive] = useState(false);
@@ -33,37 +30,16 @@ export default function Home() {
   }
 
   return (
-    <div className="min-h-screen bg-white text-slate-800">
+    <div className="flex h-dvh flex-col overflow-hidden bg-white text-slate-800">
       <Header />
 
-      <main className="mx-auto max-w-lg px-4 pb-10 pt-6">
+      <main className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col px-4 pt-4">
         {/* Send / Receive live inside the balance card now, like
             MiniPay's Add cash / Withdraw pills. */}
         <WalletBalances onReceive={() => setShowReceive(true)} />
-
-        <div className="mt-8">
-          <RecentPayments />
-        </div>
-
-        <section className="mt-8 rounded-3xl border border-green-600 bg-green-50 p-5 shadow-sm">
-          <p className="text-sm font-bold text-slate-800">
-            ✓ Non-custodial — your keys never leave your wallet
-          </p>
-          <p className="mt-2 text-sm leading-relaxed text-slate-600">
-            PayBridge can&apos;t move your funds. Every step — the approval,
-            the swap, the payout — asks you to approve it in your wallet
-            first. Connecting only shares your public address.
-          </p>
-          <a
-            href={`https://github.com/${GITHUB_REPO}`}
-            target="_blank"
-            rel="noopener"
-            className="mt-3 inline-block text-sm font-semibold text-green-700 hover:underline"
-          >
-            Check the code on GitHub ↗
-          </a>
-        </section>
       </main>
+
+      <BottomNav />
 
       {/* Receive is a bottom sheet, same language as the coin picker:
           backdrop, white sheet with rounded top corners, drag handle,
@@ -135,9 +111,6 @@ export default function Home() {
           </div>
         </div>
       )}
-
-      <Footer />
-      <BottomNav />
     </div>
   );
 }

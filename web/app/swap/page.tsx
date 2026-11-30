@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConnectWallet } from "@/components/ConnectWallet";
-import { Footer } from "@/components/Footer";
 import { SwapFlow } from "@/components/SwapFlow";
 
 /**
@@ -11,7 +10,9 @@ import { SwapFlow } from "@/components/SwapFlow";
  * (You pay / You receive) with no supplier and no invoice — you swap
  * your own coins and the bought coins land in your own wallet. Same
  * shell as /send: back arrow to the wallet, "Swap" title, no bottom
- * tab bar here.
+ * tab bar here. One fixed screen, no page scroll — the form area is
+ * the flexible region and scrolls inside itself only if the confirm
+ * panel makes it taller than the viewport.
  *
  * Motion: the whole screen slides up from the bottom of the viewport on
  * entry (~300ms, ease-out). Going back — the back arrow or the done
@@ -29,15 +30,15 @@ export default function SwapPage() {
 
   return (
     <div
-      className={`min-h-screen bg-white text-slate-800 ${
+      className={`flex h-dvh flex-col overflow-hidden bg-white text-slate-800 ${
         exiting ? "animate-slide-down" : "animate-slide-up"
       }`}
     >
-      <main className="mx-auto max-w-lg px-4 pb-10 pt-4">
+      <main className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col px-4 pt-4">
         {/* Title can shrink and truncate so the row always fits at 360px:
             back arrow and Connect button stay intact, nothing is cut off
             on the right. */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex shrink-0 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -67,12 +68,10 @@ export default function SwapPage() {
           </div>
         </div>
 
-        <div className="mt-4">
+        <div className="mt-4 min-h-0 flex-1 overflow-y-auto pb-4">
           <SwapFlow onBackToWallet={goBack} />
         </div>
       </main>
-
-      <Footer />
     </div>
   );
 }

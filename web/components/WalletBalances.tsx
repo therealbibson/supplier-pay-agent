@@ -261,8 +261,8 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
   }
 
   return (
-    <>
-      <section className="relative overflow-hidden rounded-[28px] bg-[#06955e] p-6 font-sans text-white shadow-md">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <section className="relative shrink-0 overflow-hidden rounded-[28px] bg-[#06955e] p-5 font-sans text-white shadow-md">
         {/* MiniPay's card has soft lighter-green circles in the
             background — one top-left behind the label, one
             bottom-right. */}
@@ -301,7 +301,7 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
                   : `Total balance ${formatTotal()}. Tap to hide balance.`
               }
               title={hidden ? "Tap to show balance" : "Tap to hide balance"}
-              className="mt-2 block cursor-pointer rounded-lg text-left text-5xl font-bold leading-none tracking-tight tabular-nums focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+              className="mt-2 block cursor-pointer rounded-lg text-left text-4xl font-bold leading-none tracking-tight tabular-nums focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
             >
               {formatTotal()}
             </button>
@@ -318,7 +318,7 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
           </>
         ) : (
           /* Neutral pre-connect state: a muted dash, no instruction text. */
-          <p className="mt-2 text-5xl font-bold leading-none tracking-tight tabular-nums text-white/60">
+          <p className="mt-2 text-4xl font-bold leading-none tracking-tight tabular-nums text-white/60">
             —
           </p>
         )}
@@ -328,7 +328,7 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
             circle with a green arrow. Receive (money in) first,
             Send (money out) second, as in MiniPay, then Swap — its own
             screen, for swapping your own coins (no supplier). */}
-        <div className="mt-5 grid grid-cols-3 gap-3">
+        <div className="mt-4 grid grid-cols-3 gap-3">
           <button
             type="button"
             onClick={onReceive}
@@ -404,13 +404,15 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
       </section>
 
       {/* Per-coin balances, under the total: every coin with its own
-          balance and what it is worth in USD₮. Shown once connected;
-          rows show "—" while their balance or price is still loading,
-          and all amounts mask together with the total. */}
+          balance and what it is worth in USD₮. The list is the screen's
+          flexible region — on a normal phone all eight rows fit; on a
+          short screen it scrolls inside itself while the card and the
+          tabs stay put. Rows show "—" while their balance or price is
+          still loading, and all amounts mask together with the total. */}
       {isConnected && address && (
-        <section className="mt-4 rounded-[28px] border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="text-sm font-bold text-slate-800">Balances</h2>
-          <ul className="mt-3 divide-y divide-slate-100">
+        <section className="mt-3 flex min-h-0 flex-1 flex-col rounded-[28px] border border-slate-200 bg-white p-4 shadow-sm">
+          <h2 className="shrink-0 text-sm font-bold text-slate-800">Balances</h2>
+          <ul className="mt-2 min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
             {COINS.map((c) => {
               const bal = balances[c.key] ?? null;
               const dec = decimals[c.key];
@@ -418,9 +420,9 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
               return (
                 <li
                   key={c.key}
-                  className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"
+                  className="flex items-center gap-3 py-2 first:pt-0 last:pb-0"
                 >
-                  <CoinIcon coin={c} size={36} />
+                  <CoinIcon coin={c} size={32} />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-semibold text-slate-800">
                       {c.symbol}
@@ -453,6 +455,6 @@ export function WalletBalances({ onReceive }: { onReceive: () => void }) {
           </ul>
         </section>
       )}
-    </>
+    </div>
   );
 }

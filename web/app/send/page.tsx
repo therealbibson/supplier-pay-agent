@@ -3,13 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConnectWallet } from "@/components/ConnectWallet";
-import { Footer } from "@/components/Footer";
 import { PayFlow } from "@/components/PayFlow";
 
 /**
  * Send is its own screen, MiniPay-style: a back arrow to the wallet and a
  * "Send payment" title. This is a flow screen, so the bottom tab bar is
- * not shown here.
+ * not shown here. One fixed screen, no page scroll — the form area is
+ * the flexible region and scrolls inside itself only if the confirm
+ * panel makes it taller than the viewport.
  *
  * Motion: the whole screen slides up from the bottom of the viewport on
  * entry (~300ms, ease-out). Going back — the back arrow or the done
@@ -27,15 +28,15 @@ export default function SendPage() {
 
   return (
     <div
-      className={`min-h-screen bg-white text-slate-800 ${
+      className={`flex h-dvh flex-col overflow-hidden bg-white text-slate-800 ${
         exiting ? "animate-slide-down" : "animate-slide-up"
       }`}
     >
-      <main className="mx-auto max-w-lg px-4 pb-10 pt-4">
+      <main className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col px-4 pt-4">
         {/* Title can shrink and truncate so the row always fits at 360px:
             back arrow and Connect button stay intact, nothing is cut off
             on the right. */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex shrink-0 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -65,12 +66,10 @@ export default function SendPage() {
           </div>
         </div>
 
-        <div className="mt-4">
+        <div className="mt-4 min-h-0 flex-1 overflow-y-auto pb-4">
           <PayFlow onBackToWallet={goBack} />
         </div>
       </main>
-
-      <Footer />
     </div>
   );
 }

@@ -5,11 +5,12 @@ import { ConnectWallet } from "@/components/ConnectWallet";
 
 /**
  * Slim top header: logo + connect button only. Navigation lives in the
- * fixed bottom tab bar (BottomNav).
+ * bottom tab bar (BottomNav). In the screen's flow — the screens are
+ * fixed-height flex columns, so the header is just the top row.
  */
 export function Header() {
   return (
-    <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur">
+    <header className="shrink-0 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div className="mx-auto flex max-w-lg items-center justify-between gap-2 px-4 py-3">
         <Link href="/" className="flex shrink-0 items-center gap-2">
           <img
