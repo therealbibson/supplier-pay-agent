@@ -142,12 +142,20 @@ export async function previewQuote(args: {
   sellAmount?: string;
   buyAmount?: string;
 }): Promise<PreviewQuote | null> {
-  const data = await api<{ status: string } & PreviewQuote>(
-    "/api/rfq/preview",
-    args,
-    30_000,
-  );
-  if (data.status === "no_quote") return null;
+  const data = await api<
+    { status: string; reason?: string } & PreviewQuote
+  >("/api/rfq/preview", args, 30_000);
+  if (data.status === "no_quote") {
+    // A missing corridor is not "makers offline" — say so plainly.
+    // (The send form no longer offers such pairs, but the message
+    // must stay accurate if one is ever requested.)
+    if (data.reason === "corridor_unavailable") {
+      throw new Error(
+        "No swap route exists for this pair — local currencies can only be swapped to USD₮.",
+      );
+    }
+    return null;
+  }
   return data;
 }
 

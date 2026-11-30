@@ -15,8 +15,8 @@ export async function POST(req: Request) {
     if (!res.ok) {
       // Textile has no corridor for this pair at all (e.g. local→local
       // or CELO→local: "No RFQ corridor for this pair"). Report it as a
-      // plain no-quote so the UI shows the usual "no quote available"
-      // message instead of a raw error.
+      // plain no-quote so the UI can explain the pair is unavailable
+      // instead of showing a raw error.
       const reason = (
         json as { error?: { details?: { reason?: string } } }
       ).error?.details?.reason;
@@ -25,8 +25,32 @@ export async function POST(req: Request) {
           data: { status: "no_quote", reason },
         });
       }
+      // Forward Textile's real error (message/code/reason) instead of
+      // only the HTTP status — a bare "Textile preview failed: 400"
+      // hides whether it was an invalid pair, a bad amount, or
+      // something else, and the UI can only show what this route
+      // returns. (The firm-quote route already does this.)
+      const textileError = (
+        json as {
+          error?: {
+            code?: string;
+            message?: string;
+            details?: Record<string, unknown>;
+          };
+        }
+      ).error;
+      const detail =
+        textileError?.message ??
+        textileError?.code ??
+        `Textile preview failed: ${res.status}`;
       return NextResponse.json(
-        { error: `Textile preview failed: ${res.status}` },
+        {
+          error: detail,
+          reason: (textileError?.details as { reason?: string } | undefined)
+            ?.reason,
+          details: textileError?.details,
+          status: res.status,
+        },
         { status: res.status === 429 ? 429 : 502 },
       );
     }

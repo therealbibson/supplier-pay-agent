@@ -214,7 +214,16 @@ export function PayFlow({
     SENDABLE_COINS.find((c) => c.key === sellCurrency) ?? SENDABLE_COINS[0];
   const receiveCoin: CoinDef =
     SENDABLE_COINS.find((c) => c.key === currency) ?? SENDABLE_COINS[1];
-  const receiveCoins = SENDABLE_COINS.filter((c) => c.key !== sellCurrency);
+  // A local send can only reach USD₮ (local→local corridors don't
+  // exist on Textile), so for a local send the receive list is just
+  // USD₮ — offering the other locals only leads to a dead-end "no
+  // quote" error. A USD₮ send can reach any local coin. The list also
+  // always excludes the send coin itself.
+  const receiveCoins = SENDABLE_COINS.filter(
+    (c) =>
+      c.key !== sellCurrency &&
+      (sellCurrency === "USD_T" || c.key === "USD_T"),
+  );
   // 6 is only a display fallback before the on-chain read lands; the
   // preview never quotes until the real decimals are known (see below).
   const sellDecimals = allDecimals[sellCurrency] ?? 6;
@@ -258,6 +267,11 @@ export function PayFlow({
         (Object.keys(TOKENS) as FlowCurrency[]).includes(c as FlowCurrency)
       ) {
         setSellCurrency(c as FlowCurrency);
+        // The persisted send coin may be a local one while the receive
+        // default is cNGN — that pair (cNGN→cNGN, or any local→local)
+        // has no corridor, so a local send resets receive to USD₮
+        // here too, not only when the send coin is picked by hand.
+        if (c !== "USD_T") setCurrency("USD_T");
       }
       const rawMin = window.localStorage.getItem(MIN_SELL_KEY);
       if (rawMin) {
@@ -393,6 +407,18 @@ export function PayFlow({
     if (!inputsValid) {
       setPreview(null);
       setPreviewLoading(false);
+      if (stage === "preview") setStage("form");
+      return;
+    }
+    // Same coin on both sides has no corridor — never send it to
+    // Textile, say so plainly. (The pickers and the persisted-currency
+    // load above should prevent this, but this is the backstop.)
+    if (sellCurrency === currency) {
+      setPreview(null);
+      setPreviewLoading(false);
+      setError(
+        `You can't send ${sellCoin.symbol} to itself — pick a different receive currency.`,
+      );
       if (stage === "preview") setStage("form");
       return;
     }
@@ -1075,7 +1101,9 @@ export function PayFlow({
               They receive
             </span>
             {/* Same MiniPay picker as the send side — the list always
-                excludes the selected send currency. */}
+                excludes the selected send currency, and for a local
+                send it offers only USD₮ (local→local swaps don't
+                exist on Textile). */}
             <button
               type="button"
               onClick={() => setReceivePickerOpen(true)}
@@ -1105,6 +1133,12 @@ export function PayFlow({
                 <path d="m6 9 6 6 6-6" />
               </svg>
             </button>
+            {sellCurrency !== "USD_T" && (
+              <p className="mt-1 text-xs text-slate-500">
+                Sending {sellCoin.symbol} can only reach USD₮ — swapping
+                between local currencies isn&apos;t supported.
+              </p>
+            )}
             {celoBalance !== null && celoBalance === 0n && (
               <p className="mt-1 text-xs text-amber-700">
                 Your CELO balance is 0 — you need a little CELO for gas.
