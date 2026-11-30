@@ -548,7 +548,26 @@ export function PayFlow({
       setFirm(rfq);
       setStage("confirm");
     } catch (err) {
-      setError(friendlyError(err));
+      // When Textile reports required/available (e.g. insufficient_funds),
+      // show the numbers in the error: they say whether Textile sees too
+      // little in the wallet or is asking for more than the amount + fee.
+      const e = err as Error & {
+        details?: { required?: string; available?: string };
+      };
+      let message = friendlyError(err);
+      if (
+        e.details?.required !== undefined &&
+        e.details?.available !== undefined
+      ) {
+        try {
+          const need = formatUnits(BigInt(e.details.required), sellDecimals);
+          const seen = formatUnits(BigInt(e.details.available), sellDecimals);
+          message += ` Textile needs ${need} ${sellCurrency} but sees ${seen} ${sellCurrency} in your wallet.`;
+        } catch {
+          // Non-numeric details — keep the original message.
+        }
+      }
+      setError(message);
     } finally {
       setBusy(false);
     }

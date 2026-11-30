@@ -40,7 +40,7 @@ export async function POST(req: Request) {
           error?: {
             code?: string;
             message?: string;
-            details?: { reason?: string };
+            details?: Record<string, unknown>;
           };
         }
       ).error;
@@ -51,7 +51,12 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error: detail,
-          reason: textileError?.details?.reason,
+          reason: (textileError?.details as { reason?: string } | undefined)
+            ?.reason,
+          // The full details carry the numbers that explain the failure
+          // (e.g. required/available for insufficient_funds) — the UI
+          // shows them so a rejection can be diagnosed, not just retried.
+          details: textileError?.details,
           status: res.status,
         },
         { status: res.status === 429 ? 429 : 502 },

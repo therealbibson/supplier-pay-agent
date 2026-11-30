@@ -118,14 +118,17 @@ async function api<T>(path: string, body: unknown, timeoutMs = 30_000): Promise<
     data?: T;
     error?: string;
     reason?: string;
+    details?: unknown;
   };
   if (!res.ok) {
     const err = new Error(json.error ?? `Request failed: ${res.status}`) as Error & {
       status?: number;
       reason?: string;
+      details?: unknown;
     };
     err.status = res.status;
     err.reason = json.reason;
+    err.details = json.details;
     throw err;
   }
   return json.data as T;
