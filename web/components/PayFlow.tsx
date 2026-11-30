@@ -99,9 +99,12 @@ function TxLink({ hash, label }: { hash: Hex; label: string }) {
 type FlowCurrency = CoinKey;
 
 // Native CELO sends pay gas in CELO itself, so MAX (and the send
-// button) must leave a little behind. 0.01 CELO is far more than a
-// simple transfer costs (~0.00002 CELO at typical gas prices).
-const CELO_GAS_RESERVE = 10n ** 16n;
+// button) must leave a little behind. 0.01 CELO was plenty when Celo
+// gas was ~0.5 gwei, but it spiked to ~200 gwei on 30 Nov 2026: a
+// tagged transfer costs ~0.0044 CELO at the gas price and the wallet
+// checks up to ~0.009 at maxFeePerGas, so 0.01 leaves no margin —
+// 0.03 covers ~3x the current max-fee check.
+const CELO_GAS_RESERVE = 3n * 10n ** 16n;
 
 /** Persisted send-currency choice (display preference only). */
 const SEND_CURRENCY_KEY = "paybridge.sendCurrency";
@@ -282,8 +285,8 @@ export function PayFlow({
   // The amount floor: 1 for swaps and stablecoin direct sends, but
   // 0.001 for a CELO direct send — CELO is a gas token held in small
   // amounts, and a 1 CELO floor would make the feature unusable for a
-  // typical gas balance (and is far above the ~0.00002 CELO a transfer
-  // costs in gas).
+  // typical gas balance (and is far above the ~0.004 CELO a transfer
+  // costs in gas at current prices).
   const minAmount =
     sellCurrency === currency && sellCurrency === "CELO" ? 0.001 : 1;
   const amountBelowMin =
@@ -662,7 +665,7 @@ export function PayFlow({
   // fine-tunes it once the fresh quote lands. The stale preview and
   // any error for the old amount are cleared at once so no old
   // warning shows while the new estimate loads.
-  function fillMax() {
+  async function fillMax() {
     if (sellBalance === null || sellBalance === 0n) return;
     fromMaxRef.current = true;
     maxAdjustCountRef.current = 0;
@@ -671,7 +674,22 @@ export function PayFlow({
     // CELO itself, which pays its own gas, so MAX leaves the reserve
     // behind.
     if (sellCurrency === currency) {
+      // CELO pays its own gas, and the balance on screen can be
+      // stale — a transaction since the screen loaded spends gas
+      // from it. Re-read it fresh before deciding what MAX leaves
+      // behind, or the reserve is computed from a balance the
+      // wallet no longer has.
       let value = sellBalance;
+      if (sellCurrency === "CELO" && publicClient && address) {
+        try {
+          const fresh = await publicClient.getBalance({ address });
+          value = fresh;
+          setAllBalances((prev) => ({ ...prev, CELO: fresh }));
+          setCeloBalance(fresh);
+        } catch {
+          // Fall back to the loaded balance.
+        }
+      }
       if (sellCurrency === "CELO") {
         value =
           value > CELO_GAS_RESERVE ? value - CELO_GAS_RESERVE : 0n;
@@ -909,6 +927,22 @@ export function PayFlow({
     try {
       const tagged = getTaggedWalletClient(walletClient);
       const sendAmount = parseUnits(amountTrimmed, sellDecimals);
+      // CELO pays its own gas: the amount was typed against the
+      // balance the screen loaded, which can be stale. Re-read it
+      // fresh and refuse plainly here instead of letting the wallet
+      // fail with a cryptic gas error.
+      if (sellCurrency === "CELO") {
+        const fresh = await publicClient.getBalance({ address });
+        setAllBalances((prev) => ({ ...prev, CELO: fresh }));
+        setCeloBalance(fresh);
+        if (sendAmount + CELO_GAS_RESERVE > fresh) {
+          setError(
+            `Your CELO balance is now ${formatTokenAmount(fresh, 18)} — that leaves too little for gas. Lower the amount slightly.`,
+          );
+          setStage("form");
+          return;
+        }
+      }
       // CELO is native: a plain transfer, not an ERC-20 transfer.
       // Every other coin goes through the token transfer.
       const hash =
@@ -1253,7 +1287,7 @@ export function PayFlow({
               </button>
               <button
                 type="button"
-                onClick={fillMax}
+                onClick={() => void fillMax()}
                 disabled={
                   !ready || busy || sellBalance === null || sellBalance === 0n
                 }
